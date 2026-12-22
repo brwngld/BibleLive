@@ -7,7 +7,7 @@ Copy these to a USB drive or shared folder:
 | File | Size | Required? |
 |---|---|---|
 | `src-tauri/target/release/bundle/nsis/BibleLive_0.1.0_x64-setup.exe` | ~5 MB | ✅ This is the installer |
-| `%APPDATA%\BibleLive\models\ggml-base.en.bin` | ~148 MB | Optional — only for voice features |
+| `ggml-tiny.en.bin` | ~78 MB | Bundled in the installer; enables offline voice features |
 
 ## Requirements on the target PC
 
@@ -31,16 +31,13 @@ Copy these to a USB drive or shared folder:
 
 ## Voice (speech-to-text) on the target PC
 
-The Whisper model is too big to embed, so copy it once:
+Tiny is included and installed automatically. For higher accuracy, download
+Base, Small, or Medium from the model links in **Settings → Audio & Voice**.
+Put the downloaded `.bin` file in `%APPDATA%\BibleLive\models\` and select
+that model in Settings.
 
-1. On this PC, copy `C:\Users\Bernard\AppData\Roaming\BibleLive\models\ggml-base.en.bin`
-2. On the target PC, create `C:\Users\<user>\AppData\Roaming\BibleLive\models\`
-   and paste the file there. (Tip: paste `%APPDATA%\BibleLive\models` into
-   File Explorer's address bar to jump straight there.)
-3. Start BibleLive → 🎙 Voice tab should show the model present.
-
-Without the model file, everything works except listening/transcription
-(the Voice tab shows a reminder banner until the model is in place).
+The bundled Tiny model is the default. Larger models use more disk space and
+may run slowly on older PCs.
 
 ## What is NOT transferred
 

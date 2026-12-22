@@ -31,6 +31,6 @@
     "active": true,
     "targets": "all",
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "resources": ["resources/models/ggml-base.en.bin", "resources/models/ggml-tiny.en.bin"]
+    "resources": ["resources/models/ggml-tiny.en.bin"]
   }
 }

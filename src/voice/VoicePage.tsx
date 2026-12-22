@@ -164,8 +164,9 @@ export default function VoicePage() {
     <div className="voice-page">
       {model && !model.exists && (
         <div className="warning" style={{ margin: "12px 18px" }}>
-          ⚠ Whisper model not found at <code>{model.path}</code>. Place{" "}
-          <code>ggml-base.en.bin</code> there to enable voice features.
+          ⚠ Whisper model not found at <code>{model.path}</code>. Download a
+          model from Settings and place its .bin file in that folder to enable
+          voice features.
         </div>
       )}
 

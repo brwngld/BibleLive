@@ -18,7 +18,7 @@ export default function SettingsPage() {
   // audio & voice
   const [config, setConfig] = useState<VoiceConfig | null>(null);
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
-  const [sttModel, setSttModel] = useState("base");
+  const [sttModel, setSttModel] = useState("tiny");
   const [testRunning, setTestRunning] = useState(false);
   const [testResult, setTestResult] = useState<AudioTestResult | null>(null);
   const [diagRunning, setDiagRunning] = useState(false);
@@ -180,12 +180,20 @@ export default function SettingsPage() {
           <label>
             Transcription model
             <select value={sttModel} onChange={(e) => saveSttModel(e.currentTarget.value)}>
-              <option value="base">Base — most accurate (default)</option>
-              <option value="tiny">Tiny — faster on slower PCs</option>
+              <option value="tiny">Tiny — included, fastest, 78 MB</option>
+              <option value="base">Base — more accurate, 148 MB</option>
+              <option value="small">Small — higher accuracy, 466 MB</option>
+              <option value="medium">Medium — highest accuracy, 1.5 GB</option>
             </select>
             <span className="muted">
-              Tiny transcribes ~4× faster but makes more mistakes.
+              Tiny is included with the app. Download another model below, then
+              save its .bin file in %APPDATA%\BibleLive\models and select it here.
             </span>
+            <div className="button-row">
+              <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin" target="_blank" rel="noreferrer">Download Base (148 MB)</a>
+              <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin" target="_blank" rel="noreferrer">Download Small (466 MB)</a>
+              <a href="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin" target="_blank" rel="noreferrer">Download Medium (1.5 GB)</a>
+            </div>
           </label>
           <label>
             Live matching window

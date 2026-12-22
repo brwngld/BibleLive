@@ -1581,7 +1581,7 @@ use tauri::{Emitter, Manager};
 #[derive(Default)]
 pub struct SttHolder {
     /// Cached engine tagged with the model choice it was built from
-    /// ("base" | "tiny"), so switching models reloads once.
+    /// ("tiny" | "base" | "small" | "medium"), so switching models reloads once.
     engine: Mutex<Option<(String, Arc<SttEngine>)>>,
     /// Models shipped inside the installer; copied into %APPDATA% when
     /// missing so a fresh install needs no manual downloads. Set once at
@@ -1591,16 +1591,18 @@ pub struct SttHolder {
 
 impl SttHolder {
     /// Load (or reuse) the engine for the configured model choice.
-    /// "base" is the accurate default; "tiny" trades accuracy for ~4x speed
-    /// on modest church hardware.
+    /// "tiny" is the compact default; larger models trade disk and CPU for
+    /// improved transcription accuracy.
     pub fn get_or_load(&self, store: &ContentStore) -> Result<Arc<SttEngine>, String> {
         let choice = store
             .get_setting("stt_model")
             .ok()
             .flatten()
-            .unwrap_or_else(|| "base".into());
+            .unwrap_or_else(|| "tiny".into());
         let choice = match choice.as_str() {
             "tiny" => "tiny".to_string(),
+            "small" => "small".to_string(),
+            "medium" => "medium".to_string(),
             _ => "base".to_string(),
         };
         let mut guard = self.engine.lock();
@@ -1634,7 +1636,7 @@ pub async fn get_stt_model(store: State<'_, ContentStore>) -> Result<String, Str
         Ok(s.get_setting("stt_model")
             .ok()
             .flatten()
-            .unwrap_or_else(|| "base".into()))
+            .unwrap_or_else(|| "tiny".into()))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1685,7 +1687,7 @@ pub async fn set_stt_model(
     store: State<'_, ContentStore>,
     model: String,
 ) -> Result<(), String> {
-    if model != "base" && model != "tiny" {
+    if model != "base" && model != "tiny" && model != "small" && model != "medium" {
         return Err(format!("unknown model: {model}"));
     }
     // Validate the file exists before saving, so the UI can show an error
@@ -2330,7 +2332,7 @@ pub struct ModelStatus {
 
 #[tauri::command]
 pub async fn model_status(stt: State<'_, SttHolder>) -> Result<ModelStatus, String> {
-    // Prefer whichever model is present (base.en accurate, tiny.en fast).
+    // Prefer whichever model is present (tiny.en is the compact default).
     // A fresh install self-provisions from the installer-bundled copies first.
     let bundled = stt.inner().bundled_models_dir.lock().clone();
     tauri::async_runtime::spawn_blocking(move || {

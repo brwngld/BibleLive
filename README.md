@@ -25,17 +25,17 @@ Manual → Assisted → Automatic approval chain.
 ## Voice recognition models (offline whisper)
 
 The app transcribes with vendored [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
-models stored in `%APPDATA%\BibleLive\models\`. **Base and Tiny ship inside the
-installer** and are copied there automatically on first run — nothing to
-download for normal use. Switch between them in **Voice → Audio Setup →
-Transcription model**.
+models stored in `%APPDATA%\BibleLive\models\`. **Tiny ships inside the
+installer** and is copied there automatically on first run, keeping the
+download smaller. Base, Small, and Medium can be downloaded from **Settings →
+Audio & Voice → Transcription model** and placed in that models folder.
 
 | Model | File / size | Speed¹ (per 5 s of speech) | Accuracy expectation | Real-time needs |
 |---|---|---|---|---|
-| **Tiny** (bundled) | `ggml-tiny.en.bin` · 78 MB | **~2.6 s** | Often garbles Scripture ("God said" → "got saved") | Any 2+ core x64 CPU |
-| **Base** (bundled, default) | `ggml-base.en.bin` · 148 MB | **~5.3 s** | Good — close to word-perfect at normal speaking distance | 4+ physical cores (AVX2) to feel instant |
-| Small | `ggml-small.en.bin` · 466 MB | ~18 s (est.) | Noticeably better than Base | 6–8 modern cores |
-| Medium | `ggml-medium.en.bin` · 1.5 GB | ~55 s (est.) | Very good | 8+ fast cores / workstation |
+| **Tiny** (bundled, default) | `ggml-tiny.en.bin` · 78 MB | **~2.6 s** | Often garbles Scripture ("God said" → "got saved") | Any 2+ core x64 CPU |
+| Base (optional download) | `ggml-base.en.bin` · 148 MB | **~5.3 s** | Good — close to word-perfect at normal speaking distance | 4+ physical cores (AVX2) to feel instant |
+| Small (optional download) | `ggml-small.en.bin` · 466 MB | ~18 s (est.) | Noticeably better than Base | 6–8 modern cores |
+| Medium (optional download) | `ggml-medium.en.bin` · 1.5 GB | ~55 s (est.) | Very good | 8+ fast cores / workstation |
 | Large-v3 | `ggml-large-v3.bin` · 3.1 GB | ~110 s (est.) | Best available | GPU only |
 | Large-v3-Turbo | `ggml-large-v3-turbo.bin` · 1.6 GB | ~3–4× faster than Large (est.) | Near-Large quality | GPU recommended |
 
@@ -49,12 +49,10 @@ estimates from parameter counts. The current build is CPU-only — GPU
 (e.g. [`ggml-base.en.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin),
 [`ggml-small.en.bin`](https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin)).
 The model files are **not stored in this git repository** (GitHub's 100 MB
-file limit) — they are gitignored. After a fresh clone, download `ggml-base.en.bin`
-and `ggml-tiny.en.bin` and put them in `src-tauri/resources/models/` so the
-installer bundles them. To try one without rebuilding, place the file in
-`%APPDATA%\BibleLive\models\` — the in-app selector currently offers Base and
-Tiny; other sizes are listed here for hardware planning and can be wired in on
-request.
+file limit) — they are gitignored. For a release build, put only
+`ggml-tiny.en.bin` in `src-tauri/resources/models/`; the installer bundles that
+small model. To install a larger model without rebuilding, download its `.bin`
+file and place it in `%APPDATA%\BibleLive\models\`, then select it in Settings.
 
 **Choosing for your hardware:** 2-core PC → Tiny (fast) or Base (accurate,
 ~4 s wait after you stop speaking). 4+ core PC (typical church desktop) →
@@ -84,6 +82,13 @@ npm install        # frontend dependencies (once)
 npx tauri dev      # run the app (first Rust build ~15 min, then ~1 min)
 npx tauri build    # release exe + NSIS/MSI installers
 npx tauri build --no-bundle   # just the exe
+```
+
+On Windows, build the NSIS installer with a clean dependency install and
+print its SHA-256 checksum:
+
+```powershell
+npm run build:installer
 ```
 
 Tests (content engine, ordering, importers, reference parser, whisper FFI,

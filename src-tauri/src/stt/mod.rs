@@ -168,13 +168,15 @@ fn models_dir() -> std::path::PathBuf {
     base.join("BibleLive").join("models")
 }
 
-/// Model candidates in preference order: base.en is more accurate,
-/// tiny.en is ~4x faster (better for modest church hardware).
+/// Model candidates in preference order: tiny.en is bundled for a compact
+/// install; larger models can be downloaded separately.
 pub fn model_candidates() -> Vec<std::path::PathBuf> {
     let dir = models_dir();
     vec![
-        dir.join("ggml-base.en.bin"),
         dir.join("ggml-tiny.en.bin"),
+        dir.join("ggml-base.en.bin"),
+        dir.join("ggml-small.en.bin"),
+        dir.join("ggml-medium.en.bin"),
     ]
 }
 
@@ -183,7 +185,7 @@ pub fn default_model_path() -> std::path::PathBuf {
     model_candidates()
         .into_iter()
         .find(|p| p.exists())
-        .unwrap_or_else(|| models_dir().join("ggml-base.en.bin"))
+        .unwrap_or_else(|| models_dir().join("ggml-tiny.en.bin"))
 }
 
 /// Copy the installer-bundled models into %APPDATA%/BibleLive/models when
@@ -194,7 +196,7 @@ pub fn provision_bundled_models(
     bundled_dir: &std::path::Path,
 ) -> std::io::Result<Vec<std::path::PathBuf>> {
     let mut copied = Vec::new();
-    for name in ["ggml-base.en.bin", "ggml-tiny.en.bin"] {
+    for name in ["ggml-tiny.en.bin"] {
         let src = bundled_dir.join(name);
         let dest = models_dir().join(name);
         if src.exists() && !dest.exists() {
@@ -206,10 +208,12 @@ pub fn provision_bundled_models(
     Ok(copied)
 }
 
-/// Resolve a model choice ("base" | "tiny") to its file path.
+/// Resolve a supported model choice to its file path.
 pub fn model_path_for(choice: &str) -> std::path::PathBuf {
     let file = match choice {
         "tiny" => "ggml-tiny.en.bin",
+        "small" => "ggml-small.en.bin",
+        "medium" => "ggml-medium.en.bin",
         _ => "ggml-base.en.bin",
     };
     models_dir().join(file)
