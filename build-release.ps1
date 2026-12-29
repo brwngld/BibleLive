@@ -13,7 +13,8 @@ try {
         throw "Tauri installer build failed with exit code $LASTEXITCODE"
     }
 
-    $installer = Join-Path $projectRoot "src-tauri\target\release\bundle\nsis\BibleLive_0.1.0_x64-setup.exe"
+    $version = (Get-Content -Raw "src-tauri\tauri.conf.json" | ConvertFrom-Json).version
+    $installer = Join-Path $projectRoot "src-tauri\target\release\bundle\nsis\BibleLive_${version}_x64-setup.exe"
     if (-not (Test-Path -LiteralPath $installer)) {
         throw "Expected installer was not created: $installer"
     }

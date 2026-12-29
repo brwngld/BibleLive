@@ -113,8 +113,11 @@ are designed-in (schemas, command bus) but shipped later.
       theme/.pptx files from other software); we then recreate them as
       built-in presets.
 - [x] Notification/lower-third alerts (banner announcement over any display)
-- [ ] Service queue view (planned order, drag to re-order, go-live)
-- [ ] Roles (Admin/Operator/Presenter/Viewer) + private content access control
+- [x] Service queue view (planned order, re-order, show)
+- [x] Phone roles: admin (remote control) and viewer (watch only), one PIN each
+- [ ] Further roles (Operator/Presenter) + private content access control
+- [x] One display can show the same as another ("Same as display N")
+- [ ] Android app (phones use the browser page until then)
 - [x] **Phone companion v1 (remote control)**: browser-first — the desktop
       serves a PIN-gated mobile page over the church LAN (nothing to
       install): display strip, stepping, blank, suggestion SHOW/IGNORE,
@@ -124,8 +127,8 @@ are designed-in (schemas, command bus) but shipped later.
 - [x] Passage auto-advance (per-display Off/5/10/15/30 s, stops at end/blank)
 - [ ] Partial-quote matching
 - [x] Song import: OpenLyrics + OpenSong XML (PDF remains open)
-- [ ] More Bible versions (e.g., WEB) + verse-range display in picker/suggestions
-- [ ] Backup / restore / export-import of the whole library
+- [x] More Bible versions (ASV, WEB) + verse ranges
+- [x] Backup / restore of the library
 - [ ] Cloud LLM option (paraphrase/story detection)
 - [ ] Cloud sync (Cloud Edition)
 - [ ] Linux/macOS packaging

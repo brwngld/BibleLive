@@ -8,12 +8,14 @@ controllable display outputs, with the operator always in command.
 
 ## What it does
 
-| Tab | Capabilities |
+| Page | Capabilities |
 |---|---|
-| 📚 **Library** | Full KJV Bible (66 books) + 12 public-domain hymns built in. Unified full-text search across all content (references, quotations, lyric lines). Canonical Genesis→Revelation ordering, Old/New Testament filters, A–Z / date sorting. Import your own songs and documents (.txt / .docx) with license tracking; copyrighted imports are automatically marked private. |
-| 🖼 **Displays** | Five independent Display Slots, each with its own fullscreen output window on any monitor. Scripture / lyrics / image / video renderers with per-slot font family, size and colors (auto-fit — nothing overflows on any screen). Per-slot AUTO / MANUAL / LOCK modes, blank/black, chapter-aware verse stepping (picking John 3:16 loads all of John 3), live styled previews, and saveable display profiles ("Sunday Service", …). |
-| 🎙 **Voice** | Fully offline speech-to-text via a vendored whisper.cpp build (no cloud, no data leaving the PC). Microphone/mixer/Bluetooth sources, speech-only vs mixed-church-audio modes, automatic gain control for quiet microphones, live input-level meter, 8-second audio test with transcript, and a one-click diagnostics report. |
-| 🎛 **Live Service** | The operator's control room: start/end named service sessions with a running timer, an auto-recorded log of everything projected (reopen any past service from History), AI suggestion cards with SHOW / IGNORE, a live display strip, and EMERGENCY BLANK ALL. |
+| 📚 **Library** | The Bible in three public-domain versions (KJV, ASV and WEB, 66 books each) + 12 public-domain hymns built in. Read any chapter, or search everything at once (references, quotations, lyric lines). Import your own songs and documents (.txt / .md / .docx, and OpenLyrics / OpenSong .xml) with license tracking; copyrighted imports are automatically marked private. Make custom slides, revealed all at once or one line at a time. |
+| 🖼 **Displays** | Five independent displays, each with its own fullscreen output window on any monitor. Scripture, lyrics, slides, pictures and video, with per-display fonts, colors, backgrounds and transitions (auto-fit — nothing overflows on any screen). **Same as display N** makes one display copy another while keeping its own monitor and look. Two Bible versions side by side, automatic advance, Auto / Manual / Lock control, true previews, saved looks and saved layouts. |
+| 🎙 **Voice** | Fully offline speech-to-text via a vendored whisper.cpp build (no cloud, no data leaving the PC). Microphone/mixer/Bluetooth sources, speech-only vs mixed-church-audio modes, automatic gain control for quiet microphones, live input-level meter and a running transcript, with the scripture it hears beside it. The microphone test and diagnostics report are in Settings. |
+| 🎛 **Live Service** | The operator's control room: a large preview of the active display with Previous / Next / Blank, scripture heard, a service queue, announcements, phone access, named service sessions with a timer and an automatic log, and **Blank all displays**. |
+| 📱 **Phones** | Nothing to install: phones on the same Wi-Fi open the address (or QR code) shown under Live Service → Phones and sign in with a PIN. See below. |
+| ⚙ **Settings** | Sound and speech, microphone test, displays, library, backup and restore, about. |
 
 **Intelligence (local-only):** detects spoken Bible references in natural
 forms — "John 3:16", "John chapter three verse sixteen", "First Corinthians
@@ -22,13 +24,29 @@ full-text index. The AI only ever *matches* existing content; it never
 generates Scripture. Suggestions become display content only through the
 Manual → Assisted → Automatic approval chain.
 
+## Phone access
+
+Start it under **Live Service → Phones**. The PC then serves a small web page
+on the local network, which works in the browser of any iPhone, Android phone
+or tablet. The first start may ask for permission to let phones through the
+Windows Firewall.
+
+| PIN | What the phone gets |
+|---|---|
+| **Admin** (6 digits) | A remote control: choose the active display, Previous / Next / Blank, blank all, show or ignore heard scripture, announcements, and remove phones |
+| **Viewer** (4 digits) | A watch-only copy of the screen, following the active display or one you choose |
+
+Changes on the PC reach phones almost at once. Phones can be removed one at a
+time, and new PINs sign everybody out. Traffic is plain HTTP, so use a network
+you trust, not a public one.
+
 ## Voice recognition models (offline whisper)
 
 The app transcribes with vendored [whisper.cpp](https://github.com/ggml-org/whisper.cpp)
 models stored in `%APPDATA%\BibleLive\models\`. **Tiny and Base
 ship inside the installer** and are copied there automatically on first run;
-Tiny is the default. Small and Medium can be downloaded from **Settings →
-Audio & Voice → Transcription model** and placed in that models folder.
+Tiny is the default. Small and Medium can be downloaded from the links in
+**Settings → Sound and speech** and placed in that models folder.
 
 | Model | File / size | Speed¹ (per 5 s of speech) | Accuracy expectation | Real-time needs |
 |---|---|---|---|---|
@@ -66,6 +84,7 @@ become practical.
 | `Ctrl+Alt+1…5` | Select the active display |
 | `Ctrl+Alt+→ / ←` | Next / previous verse or stanza on the active display |
 | `Ctrl+Alt+B` | Blank / unblank the active display |
+| `Ctrl+1…5` (main window) | Switch between the app pages |
 | `← / →` (in an output) | Step that display directly |
 | `Tab / Shift+Tab` (in an output) | Cycle between open fullscreen outputs |
 | `M` (in an output) | Move the output to the next monitor |
@@ -92,10 +111,10 @@ npm run build:installer
 ```
 
 Tests (content engine, ordering, importers, reference parser, whisper FFI,
-display manager, profiles):
+display manager, layouts, phone sign-in):
 
 ```bash
-cd src-tauri && cargo test    # 17 tests (+#2 ignored CPU benchmarks)
+cd src-tauri && cargo test --lib    # 55 tests (+2 ignored CPU benchmarks)
 ```
 
 ### Project structure
@@ -107,9 +126,10 @@ src-tauri/            Rust core
   src/stt/            whisper.cpp FFI via a tiny C shim (shim/bl_shim.c)
   src/intelligence/   Bible reference parser + quote matching + suggestions
   src/display/        5-slot display manager, styles, profiles, event bus
+  src/companion/      phone access: LAN web server, PINs, phone pages
   src/session/        service state, listen modes, suggestion queue
   whisper-cpp/        vendored whisper.cpp v1.7.5 (built by build.rs via CMake)
-src/                  React + TypeScript UI (library / display / voice / live)
+src/                  React + TypeScript UI (library / display / voice / live / settings)
 resources/            bundled KJV JSON + public-domain hymns
 release/              (gitignored) all-in-one distribution packages
 docs/                 architecture, decisions, roadmap, install guides
@@ -130,7 +150,7 @@ npx tauri build        # NSIS setup + MSI under src-tauri/target/release/bundle/
 
 The installer carries the app, both voice models (Base + Tiny, copied into
 `%APPDATA%\BibleLive\models\` automatically on first launch), and the full
-bundled KJV/hymn library — no internet, downloads, or manual file copying on
+bundled Bible and hymn library — no internet, downloads, or manual file copying on
 the target PC. `make_portable_zip.py` still produces a portable *source*
 copy for development machines.
 
@@ -139,8 +159,8 @@ Details: [docs/INSTALL.md](docs/INSTALL.md) and the user manual
 
 The app is self-contained (static CRT) — no VC++ redistributable, no
 internet required. Crashes (if any ever occur) are logged to
-`%APPDATA%\BibleLive\crash.log` / `panic.log`, and the Voice tab's
-diagnostics button produces a full audio-path report.
+`%APPDATA%\BibleLive\crash.log` / `panic.log`, and
+**Settings → Microphone test** can produce a full audio-path report.
 
 ## Documentation
 
@@ -153,9 +173,17 @@ diagnostics button produces a full audio-path report.
 
 ## Status
 
-**v0.1.0 — milestones M0–M5 complete** (content, displays, voice,
-intelligence, live service control). 17/17 tests passing.
+**Version 0.2.0, in development.** Milestones M0–M5 are complete (content,
+displays, voice, intelligence, live service control), along with phone access.
+The installer on GitHub Releases is still 0.1.0.
 
-Next (M6+): phone companion app over the church LAN (remote control, then
-phone-as-microphone), user roles, private-content access control, more
-import formats (OpenLyrics/OpenSong, PDF), backup/restore, cloud options.
+New since 0.1.0:
+
+- A new look on every page and on the phone pages
+- Separate admin and viewer PINs for phones, with almost instant updates
+- "Same as display N", so two screens can show the same thing
+- Only one copy of the app runs at a time, and outputs open faster
+- Library fixes: Delete works, and search results open the right chapter
+
+Next: an Android app, phone-as-microphone, PDF import, cloud options. See
+[docs/ROADMAP.md](docs/ROADMAP.md).
