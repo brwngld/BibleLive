@@ -38,6 +38,7 @@
   #bar #full { background: #f0b347; color: #1d1504; }
   #offline { position: fixed; right: 10px; bottom: 10px; font: 0.8rem system-ui, sans-serif; color: #f0b347; }
   [hidden] { display: none !important; }
+  sup { position: relative; top: -0.6em; margin-right: 0.25em; font-size: 0.5em; line-height: 0; vertical-align: baseline; opacity: 0.75; }
 </style>
 </head>
 <body>
@@ -89,6 +90,16 @@ function add(parent, cls, text) {
   return d;
 }
 
+// Verse numbers only when several verses are shown together.
+function addVerses(parent, lines, verses) {
+  const d = parent.appendChild(document.createElement('div'));
+  lines.forEach((l, i) => {
+    if (i) d.append(' ');
+    if (verses?.[i]) d.appendChild(document.createElement('sup')).textContent = verses[i];
+    d.append(l);
+  });
+}
+
 function render() {
   const v = view, box = $('content'), st = v.style || {};
   $('notice').hidden = !v.notice;
@@ -117,14 +128,14 @@ function render() {
   box.style.textShadow = st.textShadow ? '0 2px 14px rgba(0,0,0,0.85)' : 'none';
   if (v.pair) {
     box.className = 'pair';
-    for (const [lines, version] of [[v.lines, v.version], [v.pair.lines, v.pair.version]]) {
+    for (const { lines, verses, version } of [v, v.pair]) {
       const col = box.appendChild(document.createElement('div'));
-      add(col, '', lines.join(' '));
+      addVerses(col, lines, verses);
       add(col, 'label', version);
     }
     add(box, 'label main', v.label);
   } else if (v.kind === 'scripture') {
-    add(box, '', v.lines.join(' '));
+    addVerses(box, v.lines, v.verses);
     add(box, 'label', v.label);
   } else {
     v.lines.forEach((l) => add(box, '', l));

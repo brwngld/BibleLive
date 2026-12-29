@@ -134,16 +134,17 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
     let (references, versions) = typed_references(store, query)?;
     for r in references.into_iter().take(2) {
         let slug = canonical_book_slug(&r.book);
-        let key = format!("{slug}.{}.{}", r.chapter, r.verse.unwrap_or(1));
+        let key = r.range_key().unwrap_or_else(|| format!("{slug}.{}.1", r.chapter));
         for version in &versions {
             let item_id = format!("bible-{version}-{slug}");
-            if let Some(s) = store.get_sections_by_keys(&item_id, &[key.clone()])?.into_iter().next() {
+            let verses = store.get_sections_by_keys(&item_id, &[key.clone()])?;
+            if let Some(s) = verses.first() {
                 out.push(Found {
                     source: version_of(&item_id),
                     label: local_label(&item_id, &s.label, &r),
                     item_id,
                     key: key.clone(),
-                    text: s.lines.join(" "),
+                    text: verses.iter().map(|s| s.lines.join(" ")).collect::<Vec<_>>().join(" "),
                 });
             }
         }
@@ -246,7 +247,8 @@ mod tests {
                 ["bible-kjv-john", "bible-asv-john", "bible-web-john", "bible-asante-john", "bible-akuapem-john", "bible-ewe-john"],
                 "{q}"
             );
-            assert!(found.iter().all(|f| f.key == "john.3.16"), "{q}");
+            let key = if q.ends_with("-18") { "john.3.16-18" } else { "john.3.16" };
+            assert!(found.iter().all(|f| f.key == key), "{q}");
         }
         assert_eq!(search("1 cor 13")[0].key, "1-corinthians.13.1", "a chapter starts at verse 1");
         assert_eq!(search("ps 23")[0].key, "psalms.23.1");

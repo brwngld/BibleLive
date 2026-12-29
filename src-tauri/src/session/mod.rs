@@ -138,6 +138,7 @@ impl ServiceState {
             existing.label = s.label.clone();
             existing.confidence = s.confidence;
             existing.preview = s.preview.clone();
+            existing.show_key = s.show_key.clone();
             return Some(existing.clone());
         }
         drop(q);
@@ -178,6 +179,7 @@ mod tests {
             label: format!("{item} {key}"),
             item_id: item.into(),
             section_key: key.into(),
+            show_key: key.into(),
             confidence: 0.8,
             status: "pending".into(),
             preview: String::new(),

@@ -1,5 +1,7 @@
 use crate::content::import;
-use crate::content::model::{ContentItem, ContentSummary, ItemType, LabeledSection, SearchHit};
+use crate::content::model::{
+    join_verses, verse_keys, verse_pages, ContentItem, ContentSummary, ItemType, LabeledSection, SearchHit,
+};
 use crate::content::ContentStore;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -195,7 +197,8 @@ pub async fn add_queue_reference(
             let first = s.get_sections_by_keys(&item_id, &keys[..1]).map_err(|e| e.to_string())?;
             if let Some(verse) = first.first() {
                 let label = crate::companion::search::local_label(&item_id, &verse.label, &r);
-                s.queue_add(&item_id, &keys[0], &label, &item_title(&s, &item_id), "scripture")
+                let key = r.range_key().unwrap_or_else(|| keys[0].clone());
+                s.queue_add(&item_id, &key, &label, &item_title(&s, &item_id), "scripture")
                     .map_err(|e| e.to_string())?;
                 return Ok(label);
             }
@@ -782,12 +785,10 @@ pub struct ScriptureInput {
     pub keys: Vec<String>,
 }
 
-/// Shared scripture projection: loads the WHOLE chapter of the first
-/// requested key (so Next/Prev walks the chapter), index at the picked
-/// verse. Used by the manual command and by Automatic-mode auto-show.
-/// Load a bible book's sections for the given keys: the WHOLE chapter of
-/// the first key that resolves (so Next/Prev walks the chapter), else the
-/// exact keys. Returns (title, sections, index).
+/// Load a bible book's sections for the given keys: the WHOLE chapter of the
+/// first key that resolves (so Next/Prev walks the chapter), else the exact
+/// keys. Several verses of a chapter are joined and shown together. Returns
+/// (title, sections, index of the requested verse).
 async fn load_scripture_sections(
     store: &ContentStore,
     item_id: &str,
@@ -795,12 +796,17 @@ async fn load_scripture_sections(
 ) -> Result<(String, Vec<LabeledSection>, usize), String> {
     let s = store.clone();
     let item_id = item_id.to_string();
-    let keys = keys.to_vec();
+    let keys: Vec<String> = keys.iter().flat_map(|k| verse_keys(k)).collect();
     tauri::async_runtime::spawn_blocking(move || {
         let mut loaded: Option<(usize, Vec<LabeledSection>)> = None;
         for k in &keys {
-            if let Some(found) = s.get_chapter_sections(&item_id, k)? {
-                loaded = Some(found);
+            if let Some((index, chapter)) = s.get_chapter_sections(&item_id, k)? {
+                let pages = verse_pages(&chapter, &keys);
+                let verse = chapter[index].key.clone();
+                let first = pages.iter().find(|p| p.contains(&verse)).map_or(verse, |p| p[0].clone());
+                let sections = join_verses(chapter, &pages);
+                let index = sections.iter().position(|s| s.key == first).unwrap_or(0);
+                loaded = Some((index, sections));
                 break;
             }
         }
@@ -854,7 +860,7 @@ pub(crate) async fn project_suggestion(
     slot: u8,
     s: &crate::intelligence::Suggestion,
 ) -> Result<(), String> {
-    show_item(app, mgr, store, service, slot, &s.item_id, &s.section_key).await
+    show_item(app, mgr, store, service, slot, &s.item_id, &s.show_key).await
 }
 
 /// Put any library item on a slot, starting at the section `key`: a verse,
@@ -913,21 +919,19 @@ pub(crate) fn emit_suggestion(app: &tauri::AppHandle, service: &ServiceState, s:
     );
 }
 
-/// Resolve and attach the companion scripture for a slot's pairing, from
-/// the primary's item id and the keys it was projected with (verse keys
-/// are identical across translations, so the companion lines up
-/// verse-for-verse). No-op when the slot isn't paired or the translation
+/// Resolve and attach the companion scripture for a slot's pairing, from what
+/// is on the slot (verse keys are identical across translations, so the
+/// companion lines up verse-for-verse, with the same verses joined). No-op when the slot isn't paired or the translation
 /// lacks the book — the display silently stays single-column.
 async fn attach_pair(
     store: &ContentStore,
     mgr: &DisplayManager,
     slot: u8,
-    primary_item_id: &str,
-    keys: &[String],
 ) {
     let Some(version) = mgr.pair_version_of(slot) else { return };
-    let Some(pair_id) = companion_bible_id(primary_item_id, &version) else { return };
-    let Ok((ptitle, psections, pindex)) = load_scripture_sections(store, &pair_id, keys).await
+    let Some((item_id, key)) = mgr.current_scripture(slot) else { return };
+    let Some(pair_id) = companion_bible_id(&item_id, &version) else { return };
+    let Ok((ptitle, psections, pindex)) = load_scripture_sections(store, &pair_id, &[key]).await
     else {
         return;
     };
@@ -940,7 +944,7 @@ async fn attach_pair(
             pair_id,
             RenderKind::Scripture,
             ptitle,
-            psections,
+            join_verses(psections, &mgr.verse_pages(slot)),
             pindex,
         )),
     );
@@ -970,7 +974,7 @@ async fn scripture_to_slot(
         slot,
         SectionedContent::with_index(item_id.clone(), RenderKind::Scripture, title, sections, index),
     );
-    attach_pair(store, mgr, slot, &item_id, &keys).await;
+    attach_pair(store, mgr, slot).await;
     record_item(store, service, slot, "scripture", &rec_title, &label);
     display::emit_slot(app, slot, mgr);
     Ok(())
@@ -1129,11 +1133,8 @@ pub async fn set_slot_pair(
 /// Re-resolve the second version against what is on the slot right now, so
 /// the operator sees a change without re-picking the verse.
 async fn refresh_pair(store: &ContentStore, mgr: &DisplayManager, slot: u8) {
-    let current = mgr.current_scripture(slot);
     mgr.set_pair(slot, None);
-    if let Some((item_id, verse_key)) = current {
-        attach_pair(store, mgr, slot, &item_id, &[verse_key]).await;
-    }
+    attach_pair(store, mgr, slot).await;
 }
 
 /// "Same as display N": the slot shows whatever `leader` shows, in its own
@@ -1902,7 +1903,12 @@ pub async fn start_listening(
                             if let Some(s) =
                                 finals.iter().find(|s| s.confidence >= AUTO_SHOW_CONFIDENCE)
                             {
-                                if let Some(slot) = disp.auto_target_slot(&auto_target) {
+                                // Reading out a passage that is already up
+                                // must not replace it with one of its verses.
+                                let target = disp.auto_target_slot(&auto_target).filter(|slot| {
+                                    s.kind != "quote" || !disp.passage_shows(*slot, &s.section_key)
+                                });
+                                if let Some(slot) = target {
                                     let snapshot = disp
                                         .content_snapshot(slot)
                                         .map(|primary| SlotSnapshot {
@@ -1916,7 +1922,7 @@ pub async fn start_listening(
                                         &service,
                                         slot,
                                         s.item_id.clone(),
-                                        vec![s.section_key.clone()],
+                                        vec![s.show_key.clone()],
                                     )
                                     .await
                                     .is_ok();

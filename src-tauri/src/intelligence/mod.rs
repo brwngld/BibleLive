@@ -292,6 +292,16 @@ impl Reference {
             (None, _) => Vec::new(),
         }
     }
+
+    /// The whole reference as one key: "john.3.16" or "john.3.16-18".
+    pub fn range_key(&self) -> Option<String> {
+        let (from, chapter) = (self.verse?, self.chapter);
+        let slug = canonical_book_slug(&self.book);
+        Some(match self.verse_end {
+            Some(to) if to > from => format!("{slug}.{chapter}.{from}-{to}"),
+            _ => format!("{slug}.{chapter}.{from}"),
+        })
+    }
 }
 
 struct Patterns {
@@ -652,7 +662,8 @@ impl LiveMatcher {
             if r.confidence < SURE_REFERENCE {
                 continue;
             }
-            let preview = section_preview(store, &item_id, &keys[0]);
+            let show_key = r.range_key().unwrap_or_else(|| keys[0].clone());
+            let preview = section_preview(store, &item_id, &show_key);
             if preview.is_empty() {
                 continue; // no such verse
             }
@@ -666,6 +677,7 @@ impl LiveMatcher {
                 label: r.label(),
                 item_id,
                 section_key: keys[0].clone(),
+                show_key,
                 confidence: r.confidence * 0.9, // live, not yet pause-verified
                 status: "pending".into(),
                 preview,
@@ -703,6 +715,7 @@ impl LiveMatcher {
                 label: top_hit.section_label.clone(),
                 item_id: top_hit.item_id.clone(),
                 section_key: top_hit.section_key.clone(),
+                show_key: top_hit.section_key.clone(),
                 confidence: top_conf,
                 status: "pending".into(),
                 preview,
@@ -735,6 +748,10 @@ pub struct Suggestion {
     pub label: String,
     pub item_id: String,
     pub section_key: String,
+    /// What Show puts on screen: `section_key`, or the whole range it starts
+    /// ("john.3.16-18"). Matching goes by `section_key`, so reading out the
+    /// first verse of a range is not taken for something new.
+    pub show_key: String,
     pub confidence: f32,
     pub status: String, // "pending" | "shown" | "ignored"
     /// The actual text that would be projected, so the operator can verify
@@ -748,7 +765,7 @@ fn section_preview(store: &ContentStore, item_id: &str, section_key: &str) -> St
     store
         .get_sections_by_keys(item_id, &[section_key.to_string()])
         .ok()
-        .and_then(|v| v.first().map(|s| s.lines.join(" ")))
+        .map(|v| v.iter().map(|s| s.lines.join(" ")).collect::<Vec<_>>().join(" "))
         .map(|text| {
             if text.chars().count() > 220 {
                 let t: String = text.chars().take(220).collect();
@@ -778,7 +795,8 @@ pub fn analyze_transcript(
             continue;
         }
         let item_id = format!("bible-kjv-{}", canonical_book_slug(&r.book));
-        let preview = section_preview(store, &item_id, &keys[0]);
+        let show_key = r.range_key().unwrap_or_else(|| keys[0].clone());
+        let preview = section_preview(store, &item_id, &show_key);
         if preview.is_empty() {
             continue; // no such verse
         }
@@ -788,6 +806,7 @@ pub fn analyze_transcript(
             label: r.label(),
             item_id,
             section_key: keys[0].clone(),
+            show_key,
             confidence: r.confidence,
             status: "pending".into(),
             preview,
@@ -807,6 +826,7 @@ pub fn analyze_transcript(
                 label: hit.section_label.clone(),
                 item_id: hit.item_id.clone(),
                 section_key: hit.section_key.clone(),
+                show_key: hit.section_key.clone(),
                 confidence,
                 status: "pending".into(),
                 preview,
@@ -842,6 +862,7 @@ pub fn chapter_suggestion(
                 kind: "reference".into(),
                 label: r.label(),
                 item_id,
+                show_key: section_key.clone(),
                 section_key,
                 confidence: r.confidence,
                 status: "pending".into(),
@@ -1066,6 +1087,21 @@ mod tests {
         let s = chapter_suggestion(test_store(), &svc, text).expect("chapter offered");
         assert_eq!((s.label.as_str(), s.section_key.as_str()), ("Psalms 23", "psalms.23.1"));
         assert!(s.confidence < 0.75, "must never project itself");
+    }
+
+    /// A spoken range is shown whole, but counts as its first verse, so the
+    /// preacher reading it out afterwards does not raise a second card.
+    #[test]
+    fn spoken_range() {
+        let store = test_store();
+        let service = ServiceState::new();
+        let got = analyze_transcript(store, &service, "Let us read John chapter 3 verses 16 to 18.");
+        let s = got.first().expect("a range is a reference");
+        assert_eq!((s.label.as_str(), s.section_key.as_str(), s.show_key.as_str()), ("John 3:16-18", "john.3.16", "john.3.16-18"));
+        assert!(s.preview.contains("For God so loved") && s.preview.contains("For God sent"), "{}", s.preview);
+        service.resolve_suggestion(&s.id, "shown");
+        let read = "For God so loved the world, that he gave his only begotten Son";
+        assert!(analyze_transcript(store, &service, read).is_empty());
     }
 
     #[test]

@@ -564,7 +564,7 @@ impl ContentStore {
     ) -> Result<Vec<LabeledSection>, ContentError> {
         let conn = self.conn.lock();
         let mut out = Vec::new();
-        for k in keys {
+        for k in keys.iter().flat_map(|k| model::verse_keys(k)) {
             let row: Option<(String, String)> = conn
                 .query_row(
                     "SELECT section_label, text FROM search_index
@@ -575,9 +575,10 @@ impl ContentStore {
                 .optional()?;
             if let Some((label, text)) = row {
                 out.push(LabeledSection {
-                    key: k.clone(),
+                    key: k,
                     label,
                     lines: vec![text],
+                    verses: Vec::new(),
                 });
             }
         }
@@ -616,6 +617,7 @@ impl ContentStore {
                 key: k,
                 label,
                 lines: s.lines,
+                verses: Vec::new(),
             });
         }
         Ok(hit_index.map(|idx| (idx, out)))
@@ -646,6 +648,7 @@ impl ContentStore {
                 key: r.get(0)?,
                 label: r.get(1)?,
                 lines: vec![r.get::<_, String>(2)?],
+                verses: Vec::new(),
             })
         })?;
         let sections: Vec<LabeledSection> = rows.collect::<Result<Vec<_>, _>>()?;
@@ -1146,6 +1149,39 @@ mod tests {
         assert_eq!(sections[0].label, "John 3:1");
         assert_eq!(sections[15].label, "John 3:16");
         assert!(sections[15].lines[0].contains("For God so loved"));
+    }
+
+    /// A range is one screen, the verses around it stay single, and a long
+    /// one is divided into readable screens.
+    #[test]
+    fn verses_joined() {
+        use model::{join_verses, verse_keys, verse_pages};
+        let store = test_store("joined");
+        let chapter = |item: &str, key: &str| store.get_chapter_sections(item, key).unwrap().unwrap().1;
+        assert_eq!(verse_keys("john.3.16"), ["john.3.16"]);
+        assert_eq!(verse_keys("verse-1"), ["verse-1"]);
+        assert_eq!(verse_keys("john.3.18-16"), ["john.3.18-16"]);
+
+        let keys = verse_keys("john.3.16-18");
+        assert_eq!(keys, ["john.3.16", "john.3.17", "john.3.18"]);
+        let john = chapter("bible-kjv-john", "john.3.16");
+        let pages = verse_pages(&john, &keys);
+        let joined = join_verses(john, &pages);
+        assert_eq!(joined.len(), 34);
+        assert_eq!((joined[14].label.as_str(), joined[16].label.as_str()), ("John 3:15", "John 3:19"));
+        assert_eq!(joined[15].label, "John 3:16-18");
+        assert_eq!(joined[15].verses, ["16", "17", "18"]);
+        assert_eq!(joined[15].lines.len(), 3);
+
+        let twi = join_verses(chapter("bible-asante-john", "john.3.16"), &pages);
+        assert_eq!((twi[15].key.as_str(), twi[15].label.as_str()), ("john.3.16", "Yohane 3:16-18"));
+
+        let psalm = chapter("bible-kjv-psalms", "psalms.119.1");
+        let pages = verse_pages(&psalm, &verse_keys("psalms.119.1-176"));
+        let joined = join_verses(psalm, &pages);
+        assert!(joined.len() > 10 && joined.len() < 60, "{}", joined.len());
+        assert!(joined.iter().all(|s| s.lines.join(" ").len() < 700));
+        assert_eq!(joined.iter().map(|s| s.lines.len()).sum::<usize>(), 176);
     }
 
     /// Custom slides: a slide item's sections index, search, and load

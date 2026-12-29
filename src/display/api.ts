@@ -16,6 +16,8 @@ export type SlotContent = {
   title: string;
   label: string;
   lines: string[];
+  /** Verse number of each line, when several verses are shown together. */
+  verses?: string[];
   page: string | null;
   imagePath: string | null;
   videoPath: string | null;
@@ -26,7 +28,7 @@ export type SlotContent = {
   /** Translation tag of the primary column ("KJV"), present when paired. */
   version?: string;
   /** Second column: the same verse in the paired translation. */
-  pair?: { version: string; label: string; lines: string[] };
+  pair?: { version: string; label: string; lines: string[]; verses?: string[] };
 };
 
 export interface SlotStyle {
@@ -184,7 +186,7 @@ export interface SlotView {
   /** True for the speaker's view of the followed display. */
   speaker: boolean;
   /** What Next will show; only sent for the speaker's view. */
-  next: { label: string; lines: string[] } | null;
+  next: { label: string; lines: string[]; verses?: string[] } | null;
   /** Second Bible version shown beside scripture: null, or a code from BIBLE_VERSIONS. */
   pairVersion: string | null;
   /** Auto-advance interval in ms (0 = off). */

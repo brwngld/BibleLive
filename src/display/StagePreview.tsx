@@ -3,6 +3,7 @@ import { convertFileSrc } from "@tauri-apps/api/core";
 import { fontFor, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 import { useFontsLoaded } from "./useFontsLoaded";
+import VerseText from "./VerseText";
 
 /** Nothing loaded. A blanked display also has kind "blank" but keeps its title. */
 export function isEmpty(v: SlotView) {
@@ -69,9 +70,13 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
     );
   }
 
-  const copy = (ls: string[]) => (
+  const copy = (ls: string[], verses?: string[]) => (
     <div className="stage-copy">
-      {c.kind === "scripture" ? ls.join(" ") : ls.map((l, i) => <div key={i}>{l || "\u00A0"}</div>)}
+      {c.kind === "scripture" ? (
+        <VerseText lines={ls} verses={verses} />
+      ) : (
+        ls.map((l, i) => <div key={i}>{l || "\u00A0"}</div>)
+      )}
     </div>
   );
 
@@ -111,16 +116,16 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
             {c.pair ? (
               <div className="stage-pair">
                 <div>
-                  {copy(c.lines)}
+                  {copy(c.lines, c.verses)}
                   <small>{c.version}</small>
                 </div>
                 <div>
-                  {copy(c.pair.lines)}
+                  {copy(c.pair.lines, c.pair.verses)}
                   <small>{c.pair.version}</small>
                 </div>
               </div>
             ) : (
-              copy(c.lines)
+              copy(c.lines, c.verses)
             )}
             <div
               className="stage-label"

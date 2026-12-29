@@ -197,6 +197,8 @@ pub struct PairEvent {
     pub version: String,
     pub label: String,
     pub lines: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verses: Vec<String>,
 }
 
 /// Payload emitted to output windows and the operator UI.
@@ -208,6 +210,9 @@ pub struct SlotContentEvent {
     pub title: String,
     pub label: String,
     pub lines: Vec<String>,
+    /// Verse number of each line, when several verses are shown together.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verses: Vec<String>,
     pub page: Option<String>, // "2 of 31"
     pub image_path: Option<String>,
     pub video_path: Option<String>,
@@ -253,6 +258,8 @@ pub struct SlotView {
 pub struct NextPart {
     pub label: String,
     pub lines: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub verses: Vec<String>,
 }
 
 struct SlotState {
@@ -310,6 +317,12 @@ impl Default for DisplayManager {
     }
 }
 
+/// The keys of the verses joined in a section.
+fn verses_of(section: &LabeledSection) -> Vec<String> {
+    let chapter = section.key.rsplit_once('.').map_or("", |(c, _)| c);
+    section.verses.iter().map(|v| format!("{chapter}.{v}")).collect()
+}
+
 /// Index of the slot whose content `slot` shows: its own, or the one it
 /// follows. Everything except look and monitor is read and written there, so
 /// a change made to either display always reaches both.
@@ -350,9 +363,14 @@ fn next_part(state: &SlotState) -> Option<NextPart> {
         return Some(NextPart {
             label: current.label.clone(),
             lines: vec![current.lines[c.reveal].clone()],
+            verses: Vec::new(),
         });
     }
-    c.sections.get(c.index + 1).map(|s| NextPart { label: s.label.clone(), lines: s.lines.clone() })
+    c.sections.get(c.index + 1).map(|s| NextPart {
+        label: s.label.clone(),
+        lines: s.lines.clone(),
+        verses: s.verses.clone(),
+    })
 }
 
 fn empty_event(slot: u8) -> SlotContentEvent {
@@ -362,6 +380,7 @@ fn empty_event(slot: u8) -> SlotContentEvent {
         title: String::new(),
         label: String::new(),
         lines: Vec::new(),
+        verses: Vec::new(),
         page: None,
         image_path: None,
         video_path: None,
@@ -399,6 +418,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
             title: title.clone(),
             label: String::new(),
             lines: Vec::new(),
+            verses: Vec::new(),
             page: None,
             image_path: image_path.clone(),
             video_path: video_path.clone(),
@@ -419,6 +439,13 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                 // Slides reveal line by line: show both positions.
                 let line = c.reveal.min(sec.lines.len());
                 format!("{} of {} · line {} of {}", c.index + 1, c.sections.len(), line, sec.lines.len())
+            } else if c.kind == RenderKind::Scripture {
+                // Counted in verses, however many are shown together.
+                let count = |s: &[LabeledSection]| s.iter().map(|s| s.verses.len().max(1)).sum::<usize>();
+                let from = count(&c.sections[..c.index.min(c.sections.len() - 1)]) + 1;
+                let to = from + sec.verses.len().max(1) - 1;
+                let shown = if to > from { format!("{from}-{to}") } else { from.to_string() };
+                format!("{shown} of {}", count(&c.sections))
             } else {
                 format!("{} of {}", c.index + 1, c.sections.len())
             };
@@ -428,6 +455,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                 title: c.title.clone(),
                 label: sec.label.clone(),
                 lines: shown.to_vec(),
+                verses: sec.verses.clone(),
                 page: Some(page),
                 image_path: None,
                 video_path: None,
@@ -444,6 +472,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                         version: version_tag(&pair.title).unwrap_or_default(),
                         label: psec.label.clone(),
                         lines: psec.lines.clone(),
+                        verses: psec.verses.clone(),
                     });
                     ev.version = version_tag(&c.title);
                 }
@@ -718,6 +747,23 @@ impl DisplayManager {
         }
     }
 
+    /// The verses joined on each screen of the scripture on a slot.
+    pub fn verse_pages(&self, slot: u8) -> Vec<Vec<String>> {
+        let slots = self.slots.lock();
+        let Some(SlotContent::Sections(c)) = &slots[source_index(&slots, slot)].content else {
+            return Vec::new();
+        };
+        c.sections.iter().filter(|s| !s.verses.is_empty()).map(verses_of).collect()
+    }
+
+    /// Whether a passage of several verses is on screen with `verse` in it.
+    pub fn passage_shows(&self, slot: u8, verse: &str) -> bool {
+        let slots = self.slots.lock();
+        let state = &slots[source_index(&slots, slot)];
+        let Some(SlotContent::Sections(c)) = &state.content else { return false };
+        !state.blank && c.sections.get(c.index).is_some_and(|s| verses_of(s).iter().any(|k| k == verse))
+    }
+
     /// Snapshot the paired column so an automatic show can restore it.
     pub fn pair_snapshot(&self, slot: u8) -> Option<SectionedContent> {
         let slots = self.slots.lock();
@@ -939,6 +985,42 @@ mod tests {
     use super::*;
     use crate::content::model::{ItemType, Section};
 
+    /// A range is shown together, Next goes to the verse after it, and the
+    /// second version keeps to the same verses.
+    #[test]
+    fn range_steps_as_one() {
+        use crate::content::model::join_verses;
+        let pages = vec![vec!["john.3.2".to_string(), "john.3.3".into()]];
+        let chapter = |book: &str| {
+            join_verses(
+                (1..=4).map(|v| sec(&format!("john.3.{v}"), &format!("{book} 3:{v}"), &format!("{book} {v}"))).collect(),
+                &pages,
+            )
+        };
+        let content = |id: &str, title: &str, book: &str| {
+            SectionedContent::with_index(id.into(), RenderKind::Scripture, title.into(), chapter(book), 1)
+        };
+        let mgr = DisplayManager::new();
+        mgr.set_sections(1, content("bible-kjv-john", "John (KJV)", "John"));
+        assert_eq!(mgr.verse_pages(1), pages);
+        mgr.set_pair(1, Some(content("bible-asante-john", "Yohane (Asante Twi)", "Yohane")));
+        let now = || mgr.slots().swap_remove(0).content;
+
+        let c = now();
+        assert_eq!((c.label.as_str(), c.page.as_deref()), ("John 3:2-3", Some("2-3 of 4")));
+        assert_eq!((c.lines.len(), c.verses.join(",")), (2, "2,3".into()));
+        assert_eq!(c.pair.unwrap().label, "Yohane 3:2-3");
+        assert!(mgr.passage_shows(1, "john.3.3") && !mgr.passage_shows(1, "john.3.4"));
+
+        assert!(mgr.step(1, 1));
+        let c = now();
+        assert_eq!((c.label.as_str(), c.page.as_deref()), ("John 3:4", Some("4 of 4")));
+        assert_eq!(c.pair.unwrap().label, "Yohane 3:4");
+        assert!(!mgr.passage_shows(1, "john.3.4"), "a single verse is no passage");
+        assert!(mgr.step(1, -1) && mgr.step(1, -1));
+        assert_eq!(now().label, "John 3:1");
+    }
+
     /// Automatic-mode targeting: no slot is AUTO by default (explicit
     /// operator opt-in), and the first AUTO slot wins.
     #[test]
@@ -1014,7 +1096,7 @@ mod tests {
     }
 
     fn sec(key: &str, label: &str, text: &str) -> LabeledSection {
-        LabeledSection { key: key.into(), label: label.into(), lines: vec![text.into()] }
+        LabeledSection { key: key.into(), label: label.into(), lines: vec![text.into()], verses: Vec::new() }
     }
 
     fn scripture(id: &str, title: &str, keys: &[&str], index: usize) -> SectionedContent {
@@ -1298,6 +1380,7 @@ mod tests {
             key: k.into(),
             label: k.into(),
             lines: lines.iter().map(|l| l.to_string()).collect(),
+            verses: Vec::new(),
         };
         let slides = vec![slide("A", &["one", "two"]), slide("B", &["three", "four"])];
         mgr.set_sections(
@@ -1405,8 +1488,8 @@ mod tests {
     fn slot_content_and_stepping() {
         let mgr = DisplayManager::new();
         let sections = vec![
-            LabeledSection { key: "v1".into(), label: "Verse 1".into(), lines: vec!["one".into()] },
-            LabeledSection { key: "v2".into(), label: "Verse 2".into(), lines: vec!["two".into()] },
+            LabeledSection { key: "v1".into(), label: "Verse 1".into(), lines: vec!["one".into()], verses: Vec::new() },
+            LabeledSection { key: "v2".into(), label: "Verse 2".into(), lines: vec!["two".into()], verses: Vec::new() },
         ];
         mgr.set_sections(1, SectionedContent::new("i".into(), RenderKind::Lyrics, "T".into(), sections));
 

@@ -614,6 +614,7 @@ fn viewer_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
         "title": c.title,
         "label": c.label,
         "lines": c.lines,
+        "verses": c.verses,
         "version": c.version,
         "pair": c.pair,
         "image": c.image_path.as_deref().map(|p| image_url("content", p)),

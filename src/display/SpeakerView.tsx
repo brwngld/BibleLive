@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fontFor, type SlotView } from "./api";
 import { useFontsLoaded } from "./useFontsLoaded";
+import { VerseNumber } from "./VerseText";
 import "./speaker.css";
 
 /**
@@ -24,6 +25,7 @@ export default function SpeakerView({ view }: { view: SlotView }) {
         </header>
         <FitText
           size={fontSize}
+          verses={c.verses}
           lines={
             empty
               ? ["Nothing on the screen yet"]
@@ -35,7 +37,7 @@ export default function SpeakerView({ view }: { view: SlotView }) {
         {view.next && (
           <footer>
             <b>Next: {view.next.label}</b>
-            <FitText size={fontSize * 0.55} lines={view.next.lines} />
+            <FitText size={fontSize * 0.55} lines={view.next.lines} verses={view.next.verses} />
           </footer>
         )}
       </div>
@@ -53,7 +55,7 @@ function Clock() {
 }
 
 /** Text at `size` percent of the screen's width, smaller if it does not fit. */
-function FitText({ lines, size }: { lines: string[]; size: number }) {
+function FitText({ lines, verses, size }: { lines: string[]; verses?: string[]; size: number }) {
   const box = useRef<HTMLDivElement>(null);
   const text = lines.join("\n");
   const fontsLoaded = useFontsLoaded();
@@ -82,7 +84,10 @@ function FitText({ lines, size }: { lines: string[]; size: number }) {
   return (
     <div ref={box} className="speaker-text">
       {lines.map((l, i) => (
-        <div key={i}>{l || "\u00A0"}</div>
+        <div key={i}>
+          <VerseNumber n={verses?.[i]} />
+          {l || "\u00A0"}
+        </div>
       ))}
     </div>
   );

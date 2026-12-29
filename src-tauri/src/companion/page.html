@@ -82,6 +82,7 @@
     background: var(--text); color: var(--bg);
   }
   [hidden] { display: none !important; }
+  sup { position: relative; top: -0.6em; margin-right: 0.25em; font-size: 0.5em; line-height: 0; vertical-align: baseline; opacity: 0.75; }
 </style>
 </head>
 <body>
@@ -217,6 +218,7 @@ function render() {
     const text = el('p', 'text');
     c.lines.forEach((l, i) => {
       if (i) text.append(c.kind === 'scripture' ? ' ' : document.createElement('br'));
+      if (c.verses?.[i]) text.append(el('sup', '', c.verses[i]));
       text.append(l);
     });
     now.replaceChildren(text, el('p', 'label', c.label));

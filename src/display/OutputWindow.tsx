@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { displayApi, fontFor, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 import { useFontsLoaded } from "./useFontsLoaded";
+import VerseText from "./VerseText";
 
 /**
  * Fullscreen output renderer for one Display Slot. The window label is
@@ -278,11 +279,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
                 className="output-text"
                 style={{ fontFamily: font, fontSize: `${size}vw`, color: textColor, textShadow: shadowCss }}
               >
-                {view.lines.map((l, i) => (
-                  <span key={i}>
-                    {l}{" "}
-                  </span>
-                ))}
+                <VerseText lines={view.lines} verses={view.verses} />
               </div>
               <div className="output-pair-tag" style={{ color: textColor }}>
                 {view.version ?? ""}
@@ -294,11 +291,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
                 className="output-text"
                 style={{ fontFamily: font, fontSize: `${size}vw`, color: textColor, textShadow: shadowCss }}
               >
-                {view.pair.lines.map((l, i) => (
-                  <span key={i}>
-                    {l}{" "}
-                  </span>
-                ))}
+                <VerseText lines={view.pair.lines} verses={view.pair.verses} />
               </div>
               <div className="output-pair-tag" style={{ color: textColor }}>
                 {view.pair.version}
@@ -329,11 +322,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
               ? // Slides: one editor line = one displayed row (stacked).
                 view.lines.map((l, i) => <div key={i}>{l || "\u00A0"}</div>)
               : // Scripture reads as flowing prose.
-                view.lines.map((l, i) => (
-                  <span key={i}>
-                    {l}{" "}
-                  </span>
-                ))}
+                <VerseText lines={view.lines} verses={view.verses} />}
           </div>
           <div
             className="output-label"

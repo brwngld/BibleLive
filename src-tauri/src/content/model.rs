@@ -58,6 +58,72 @@ pub struct LabeledSection {
     pub key: String,
     pub label: String,
     pub lines: Vec<String>,
+    /// For a passage of several verses: the verse number of each line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verses: Vec<String>,
+}
+
+/// Most letters of a passage put on one screen. More would be too small to
+/// read from the back of a church; Next brings the rest.
+const PAGE_LETTERS: usize = 600;
+
+/// "john.3.16-18" is john.3.16, john.3.17 and john.3.18; any other key is
+/// just itself.
+pub fn verse_keys(key: &str) -> Vec<String> {
+    let range = key.rsplit_once('.').and_then(|(chapter, verses)| {
+        let (from, to) = verses.split_once('-')?;
+        let (from, to) = (from.parse::<u32>().ok()?, to.parse::<u32>().ok()?);
+        (from < to && to < 200).then(|| (from..=to).map(|v| format!("{chapter}.{v}")).collect())
+    });
+    range.unwrap_or_else(|| vec![key.to_string()])
+}
+
+/// How the verses `keys` of a chapter are divided over screens.
+pub fn verse_pages(chapter: &[LabeledSection], keys: &[String]) -> Vec<Vec<String>> {
+    let mut pages: Vec<Vec<String>> = Vec::new();
+    let mut letters = 0;
+    for s in chapter.iter().filter(|s| keys.contains(&s.key)) {
+        let more: usize = s.lines.iter().map(|l| l.chars().count()).sum();
+        match pages.last_mut() {
+            Some(page) if letters + more <= PAGE_LETTERS => {
+                page.push(s.key.clone());
+                letters += more;
+            }
+            _ => {
+                pages.push(vec![s.key.clone()]);
+                letters = more;
+            }
+        }
+    }
+    pages.retain(|p| p.len() > 1);
+    pages
+}
+
+/// Join the verses of each page into one section, under the page's first key.
+/// The rest of the chapter stays verse by verse around them.
+pub fn join_verses(chapter: Vec<LabeledSection>, pages: &[Vec<String>]) -> Vec<LabeledSection> {
+    let mut out: Vec<LabeledSection> = Vec::new();
+    for mut s in chapter {
+        let Some(page) = pages.iter().find(|p| p.contains(&s.key)) else {
+            out.push(s);
+            continue;
+        };
+        let number = s.key.rsplit('.').next().unwrap_or_default().to_string();
+        match out.last_mut().filter(|o| o.key == page[0]) {
+            Some(open) => {
+                let first = open.label.split('-').next().unwrap_or_default();
+                open.label = format!("{first}-{number}");
+                open.lines.append(&mut s.lines);
+                open.verses.push(number);
+            }
+            None => {
+                s.key = page[0].clone();
+                s.verses = vec![number];
+                out.push(s);
+            }
+        }
+    }
+    out
 }
 
 /// Canonical search/display key for a section at 0-based position `index`.
