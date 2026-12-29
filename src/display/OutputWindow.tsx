@@ -3,6 +3,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { displayApi, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
+import SpeakerView from "./SpeakerView";
 
 /**
  * Fullscreen output renderer for one Display Slot. The window label is
@@ -32,6 +33,8 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const [autoAdvanceMs, setAutoAdvanceMs] = useState(0);
   // A display copying another stays silent, so a video is heard once.
   const [copying, setCopying] = useState(false);
+  // The whole view while this display is the speaker's view, else null.
+  const [speaker, setSpeaker] = useState<SlotView | null>(null);
   const prevActive = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
   const scriptureRef = useRef<HTMLDivElement>(null);
@@ -46,6 +49,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
       setView(v.content);
       setAutoAdvanceMs(v.autoAdvanceMs ?? 0);
       setCopying(v.follow !== null);
+      setSpeaker(v.speaker ? v : null);
       if (v.active && !prevActive.current) {
         setToast(`Display ${slot} is active — Ctrl+Alt+←/→ step it`);
         window.clearTimeout(toastTimer.current);
@@ -60,6 +64,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         setView(mine.content);
         setAutoAdvanceMs(mine.autoAdvanceMs ?? 0);
         setCopying(mine.follow !== null);
+        setSpeaker(mine.speaker ? mine : null);
         prevActive.current = mine.active;
       }
     }).catch(console.error);
@@ -215,6 +220,33 @@ export default function OutputWindow({ slot }: { slot: number }) {
 
   if (!open) return <div className="output-root" />;
 
+  const overlays = (
+    <>
+      {notice && (
+        <div className="output-notice" key={notice.id} style={{ color: textColor }}>
+          {notice.text}
+        </div>
+      )}
+
+      {showHint && (
+        <div className="output-hint">
+          Display {slot} · ← / → change verse · Tab switches outputs · M moves screen · Esc closes
+        </div>
+      )}
+
+      {toast && <div className="output-toast">{toast}</div>}
+    </>
+  );
+
+  if (speaker) {
+    return (
+      <div className="output-root">
+        <SpeakerView view={speaker} />
+        {overlays}
+      </div>
+    );
+  }
+
   return (
     <div
       className="output-root"
@@ -356,19 +388,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         </div>
       )}
 
-      {notice && (
-        <div className="output-notice" key={notice.id} style={{ color: textColor }}>
-          {notice.text}
-        </div>
-      )}
-
-      {showHint && (
-        <div className="output-hint">
-          Display {slot} · ← / → change verse · Tab switches outputs · M moves screen · Esc closes
-        </div>
-      )}
-
-      {toast && <div className="output-toast">{toast}</div>}
+      {overlays}
     </div>
   );
 }

@@ -239,7 +239,7 @@ function DisplayCard({
           <b>{slot}</b>
           <span className="card-label">{slotLabel(view)}</span>
           <span className={onScreen ? "live-text" : view.degraded ? "warn-text" : "hint"}>
-            {[view.active && "Active", view.follow && `Same as ${view.follow}`, status(view)]
+            {[view.active && "Active", view.follow && `${view.speaker ? "Speaker’s view of" : "Same as"} ${view.follow}`, status(view)]
               .filter(Boolean)
               .map((s, i) => (i ? String(s).toLowerCase() : s))
               .join(", ")}
@@ -320,21 +320,28 @@ function ShowPanel({
     <label>
       What it shows
       <select
-        value={view.follow ?? ""}
+        value={view.follow ? `${view.speaker ? "speaker" : "same"}-${view.follow}` : ""}
         onChange={(e) => {
-          const leader = Number(e.currentTarget.value) || null;
-          run(() => displayApi.setFollow(view.slot, leader));
+          const [how, leader] = e.currentTarget.value.split("-");
+          run(() => displayApi.setFollow(view.slot, Number(leader) || null, how === "speaker"));
         }}
       >
         <option value="">Its own content</option>
         {leaders.map((s) => (
-          <option key={s.slot} value={s.slot}>
+          <option key={s.slot} value={`same-${s.slot}`}>
             Same as display {s.slot}
+          </option>
+        ))}
+        {leaders.map((s) => (
+          <option key={s.slot} value={`speaker-${s.slot}`}>
+            Speaker’s view of display {s.slot}
           </option>
         ))}
       </select>
       {view.follow && (
         <span className="hint">
+          {view.speaker &&
+            "For a screen the preacher can see: the text on display, what comes next and a clock. "}
           Changing what is on either display changes both, including Next, Previous and Blank. This
           one keeps its own monitor and look.
         </span>

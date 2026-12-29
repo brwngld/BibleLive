@@ -235,6 +235,11 @@ pub struct SlotView {
     pub active: bool,
     /// The display this one copies, if any ("Same as display N").
     pub follow: Option<u8>,
+    /// Shows the followed display as the speaker's view: the text, what
+    /// comes next and a clock.
+    pub speaker: bool,
+    /// What Next will show. Only filled in for the speaker's view.
+    pub next: Option<NextPart>,
     /// Configured second Bible version for this slot: None | "kjv" | "asv".
     pub pair_version: Option<String>,
     /// Auto-advance interval in ms (0 = off).
@@ -242,11 +247,21 @@ pub struct SlotView {
     pub content: SlotContentEvent,
 }
 
+/// What comes after the text on screen, for the speaker's view.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NextPart {
+    pub label: String,
+    pub lines: Vec<String>,
+}
+
 struct SlotState {
     monitor: Option<String>,
     /// Shows whatever this slot shows, in its own look and on its own
     /// monitor. Never points at a slot that is itself following.
     follow: Option<u8>,
+    /// Only while following: the speaker's view instead of a plain copy.
+    speaker: bool,
     mode: DisplayMode,
     blank: bool,
     degraded: bool,
@@ -265,6 +280,7 @@ impl Default for SlotState {
         Self {
             monitor: None,
             follow: None,
+            speaker: false,
             mode: DisplayMode::Manual,
             blank: false,
             degraded: false,
@@ -316,12 +332,27 @@ fn view_of(slots: &[SlotState], slot: u8, active: u8, window_open: bool) -> Slot
         degraded: own.degraded,
         active: slot == active,
         follow: own.follow,
+        speaker: own.speaker,
+        next: if own.speaker { next_part(source) } else { None },
         pair_version: source.pair_version.clone(),
         // Only the display being followed runs the timer, or two open
         // outputs would each step the passage.
         auto_advance_ms: if own.follow.is_some() { 0 } else { source.auto_advance_ms },
         content,
     }
+}
+
+/// What Next would bring: the slide's next line, or the next section.
+fn next_part(state: &SlotState) -> Option<NextPart> {
+    let Some(SlotContent::Sections(c)) = &state.content else { return None };
+    let current = c.sections.get(c.index)?;
+    if c.reveal < current.lines.len() {
+        return Some(NextPart {
+            label: current.label.clone(),
+            lines: vec![current.lines[c.reveal].clone()],
+        });
+    }
+    c.sections.get(c.index + 1).map(|s| NextPart { label: s.label.clone(), lines: s.lines.clone() })
 }
 
 fn empty_event(slot: u8) -> SlotContentEvent {
@@ -525,6 +556,7 @@ impl DisplayManager {
                 slots[own].blank = slots[source].blank;
                 slots[own].pair = None; // the command layer re-attaches it
                 slots[own].follow = None;
+                slots[own].speaker = false;
             }
             return Ok(());
         };
@@ -537,7 +569,16 @@ impl DisplayManager {
             s.follow = Some((source + 1) as u8);
         }
         slots[own].follow = Some((source + 1) as u8);
+        slots[own].speaker = false;
         Ok(())
+    }
+
+    /// Turn a display that follows another into the speaker's view of it, or
+    /// back into a plain copy. A display with its own content stays as it is.
+    pub fn set_speaker(&self, slot: u8, on: bool) {
+        let mut slots = self.slots.lock();
+        let own = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        own.speaker = on && own.follow.is_some();
     }
 
     pub fn load_follows(&self, store: &ContentStore) {
@@ -547,13 +588,19 @@ impl DisplayManager {
                     let _ = self.set_follow(slot, Some(leader));
                 }
             }
+            if let Ok(Some(raw)) = store.get_setting(&format!("display_speaker_{slot}")) {
+                self.set_speaker(slot, raw == "1");
+            }
         }
     }
 
     /// Save all of them: setting one can move others along.
     pub fn save_follows(&self, store: &ContentStore) -> Result<(), String> {
-        let follows: Vec<_> = self.slots.lock().iter().map(|s| s.follow).collect();
-        for (i, f) in follows.iter().enumerate() {
+        let follows: Vec<_> = self.slots.lock().iter().map(|s| (s.follow, s.speaker)).collect();
+        for (i, (f, speaker)) in follows.iter().enumerate() {
+            store
+                .set_setting(&format!("display_speaker_{}", i + 1), if *speaker { "1" } else { "" })
+                .map_err(|e| e.to_string())?;
             store
                 .set_setting(
                     &format!("display_follow_{}", i + 1),
@@ -819,6 +866,7 @@ impl DisplayManager {
                     mode: s.mode,
                     style: s.style.clone(),
                     follow: s.follow,
+                    speaker: s.speaker,
                 })
                 .collect(),
         });
@@ -839,14 +887,16 @@ impl DisplayManager {
             slots[i].monitor = ps.monitor;
             slots[i].mode = ps.mode;
             slots[i].style = ps.style;
-            follows.push(ps.follow);
+            follows.push((ps.follow, ps.speaker));
         }
         // Release every link first, so the saved ones cannot clash with them.
         for i in 0..follows.len() {
             let _ = Self::follow_locked(&mut slots, (i + 1) as u8, None);
         }
-        for (i, leader) in follows.into_iter().enumerate().filter(|(_, l)| l.is_some()) {
-            let _ = Self::follow_locked(&mut slots, (i + 1) as u8, leader);
+        for (i, (leader, speaker)) in follows.into_iter().enumerate() {
+            if leader.is_some() && Self::follow_locked(&mut slots, (i + 1) as u8, leader).is_ok() {
+                slots[i].speaker = speaker;
+            }
         }
         Ok(())
     }
@@ -861,6 +911,8 @@ pub struct ProfileSlot {
     pub style: SlotStyle,
     #[serde(default)]
     pub follow: Option<u8>,
+    #[serde(default)]
+    pub speaker: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1220,6 +1272,53 @@ mod tests {
         other.apply_profile(&store, "Two screens").unwrap();
         assert_eq!(other.slots()[0].follow, Some(3));
         assert_eq!(other.slots()[2].follow, None);
+    }
+
+    #[test]
+    fn speaker_view_shows_what_comes_next() {
+        let mgr = DisplayManager::new();
+        let next = |n: usize| mgr.slots()[n - 1].next.clone();
+        mgr.set_sections(1, scripture("bible-kjv-john", "John (KJV)", &["john.3.16", "john.3.17"], 0));
+        mgr.set_speaker(2, true);
+        assert!(!mgr.slots()[1].speaker, "needs a display to follow");
+        mgr.set_follow(2, Some(1)).unwrap();
+        mgr.set_speaker(2, true);
+        assert_eq!(next(2).unwrap().label, "John 3:17");
+        assert_eq!(next(1), None, "the main display is unchanged");
+        // The speaker keeps the text while the room's screen is dark.
+        mgr.set_blank(1, true);
+        let view = &mgr.slots()[1];
+        assert!(view.blank && !view.content.lines.is_empty() && view.next.is_some());
+        mgr.set_blank(1, false);
+        mgr.step(1, 1);
+        assert_eq!(next(2), None, "end of the passage");
+
+        // Slides: the next line first, then the next slide.
+        let slide = |k: &str, lines: &[&str]| LabeledSection {
+            key: k.into(),
+            label: k.into(),
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+        };
+        let slides = vec![slide("A", &["one", "two"]), slide("B", &["three", "four"])];
+        mgr.set_sections(
+            1,
+            SectionedContent::new("s".into(), RenderKind::Slide, "Points".into(), slides).revealing_first_line(),
+        );
+        assert_eq!(next(2).unwrap().lines, ["two"]);
+        mgr.step(1, 1);
+        assert_eq!(next(2).unwrap().lines, ["three", "four"]);
+
+        // Saved, part of layouts, and gone once it has its own content.
+        let store = test_store("speaker");
+        mgr.save_follows(&store).unwrap();
+        mgr.save_profile(&store, "Sunday").unwrap();
+        let other = DisplayManager::new();
+        other.load_follows(&store);
+        assert!(other.slots()[1].speaker && !other.slots()[0].speaker);
+        other.set_follow(2, None).unwrap();
+        assert!(!other.slots()[1].speaker);
+        other.apply_profile(&store, "Sunday").unwrap();
+        assert!(other.slots()[1].speaker);
     }
 
     /// Auto-advance plumbing: has_next marks the last section (and blank/

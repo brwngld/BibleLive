@@ -243,53 +243,7 @@ pub async fn show_queue_item(
         .await
         .map_err(|e| e.to_string())??;
     let entry = entries.into_iter().find(|q| q.id == id).ok_or("queue item not found")?;
-    if entry.kind == "scripture" {
-        scripture_to_slot(&app, mgr.inner(), store.inner(), service.inner(), slot, entry.item_id, vec![entry.key]).await
-    } else {
-        // Slides / songs / hymns: load all sections, start at the queued one.
-        let s = store.inner().clone();
-        let item_id = entry.item_id.clone();
-        let key = entry.key.clone();
-        let found = tauri::async_runtime::spawn_blocking(move || s.get_song_sections(&item_id, &key))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| e.to_string())?;
-        let Some((index, sections)) = found else {
-            return Err("queued section no longer exists".into());
-        };
-        let title = item_title(store.inner(), &entry.item_id);
-        let queued = store.inner().get_item(&entry.item_id).ok().flatten();
-        let is_slide = queued.as_ref().map(|i| i.item_type == ItemType::Slide).unwrap_or(false);
-        let content = SectionedContent::with_index(
-            entry.item_id.clone(),
-            if is_slide { RenderKind::Slide } else { RenderKind::Lyrics },
-            title.clone(),
-            sections,
-            index,
-        );
-        let label = content
-            .current_key()
-            .map(|_| entry.label.clone())
-            .unwrap_or_default();
-        mgr.set_sections(
-            slot,
-            if is_slide && slide_reveals(queued.as_ref()) {
-                content.revealing_first_line()
-            } else {
-                content
-            },
-        );
-        record_item(
-            store.inner(),
-            service.inner(),
-            slot,
-            if is_slide { "slide" } else { "lyrics" },
-            &title,
-            &label,
-        );
-        display::emit_slot(&app, slot, mgr.inner());
-        Ok(())
-    }
+    show_item(&app, mgr.inner(), store.inner(), service.inner(), slot, &entry.item_id, &entry.key).await
 }
 
 /// Write a full snapshot of content + settings + service history to a
@@ -903,43 +857,40 @@ pub(crate) async fn project_suggestion(
     slot: u8,
     s: &crate::intelligence::Suggestion,
 ) -> Result<(), String> {
-    if s.item_id.starts_with("bible-") {
-        return scripture_to_slot(
-            app,
-            mgr,
-            store,
-            service,
-            slot,
-            s.item_id.clone(),
-            vec![s.section_key.clone()],
-        )
-        .await;
+    show_item(app, mgr, store, service, slot, &s.item_id, &s.section_key).await
+}
+
+/// Put any library item on a slot, starting at the section `key`: a verse,
+/// or a part of a song, hymn or slide set.
+pub(crate) async fn show_item(
+    app: &tauri::AppHandle,
+    mgr: &DisplayManager,
+    store: &ContentStore,
+    service: &ServiceState,
+    slot: u8,
+    item_id: &str,
+    key: &str,
+) -> Result<(), String> {
+    if item_id.starts_with("bible-") {
+        return scripture_to_slot(app, mgr, store, service, slot, item_id.into(), vec![key.into()]).await;
     }
-    // Song / hymn / slide section.
-    let s2 = store.clone();
-    let item_id = s.item_id.clone();
-    let key = s.section_key.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || s2.get_song_sections(&item_id, &key))
+    let (s, id, k) = (store.clone(), item_id.to_string(), key.to_string());
+    let found = tauri::async_runtime::spawn_blocking(move || s.get_song_sections(&id, &k))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    // All sections are loaded, so Next and Previous walk the whole song.
     let Some((index, sections)) = found else {
-        return Err("section not found".into());
+        return Err("That part is no longer in the library.".into());
     };
-    let item = store.get_item(&s.item_id).ok().flatten();
-    let title = item
-        .as_ref()
-        .map(|i| i.title.clone())
-        .unwrap_or_else(|| "Lyrics".into());
+    let item = store.get_item(item_id).ok().flatten();
+    let title = item.as_ref().map_or_else(|| "Lyrics".into(), |i| i.title.clone());
+    let label = sections.get(index).map(|s| s.label.clone()).unwrap_or_default();
+    // Slides render scripture-style (one big centered block) but reveal
+    // line by line; songs/hymns render lyric-style (listed lines).
     let is_slide = item.as_ref().map(|i| i.item_type) == Some(ItemType::Slide);
     let render_kind = if is_slide { RenderKind::Slide } else { RenderKind::Lyrics };
-    let content = SectionedContent::with_index(
-        s.item_id.clone(),
-        render_kind,
-        title.clone(),
-        sections,
-        index,
-    );
+    let content = SectionedContent::with_index(item_id.into(), render_kind, title.clone(), sections, index);
     mgr.set_sections(
         slot,
         if is_slide && slide_reveals(item.as_ref()) {
@@ -948,7 +899,7 @@ pub(crate) async fn project_suggestion(
             content
         },
     );
-    record_item(store, service, slot, if is_slide { "slide" } else { "lyrics" }, &title, &s.label);
+    record_item(store, service, slot, if is_slide { "slide" } else { "lyrics" }, &title, &label);
     display::emit_slot(app, slot, mgr);
     Ok(())
 }
@@ -1198,8 +1149,10 @@ pub async fn set_slot_follow(
     store: State<'_, ContentStore>,
     slot: u8,
     leader: Option<u8>,
+    speaker: Option<bool>,
 ) -> Result<(), String> {
     mgr.set_follow(slot, leader)?;
+    mgr.set_speaker(slot, speaker.unwrap_or(false));
     if leader.is_none() {
         refresh_pair(store.inner(), mgr.inner(), slot).await;
     }
@@ -1225,61 +1178,7 @@ pub async fn set_slot_section(
     service: State<'_, Arc<ServiceState>>,
     input: SectionInput,
 ) -> Result<(), String> {
-    let s = store.inner().clone();
-    let item_id = input.item_id.clone();
-    let key = input.key.clone();
-    let found = tauri::async_runtime::spawn_blocking(move || s.get_song_sections(&item_id, &key))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
-
-    let Some((index, sections)) = found else {
-        return Err("no sections matched that key".into());
-    };
-    let item = store.inner().get_item(&input.item_id).ok().flatten();
-    let title = item
-        .as_ref()
-        .map(|i| i.title.clone())
-        .unwrap_or_else(|| "Lyrics".into());
-    // Slides render scripture-style (one big centered block) but reveal
-    // line by line; songs/hymns render lyric-style (listed lines).
-    let is_slide = item.as_ref().map(|i| i.item_type) == Some(ItemType::Slide);
-    let render_kind = if is_slide {
-        RenderKind::Slide
-    } else {
-        RenderKind::Lyrics
-    };
-
-    let label = sections
-        .get(index.min(sections.len() - 1))
-        .map(|sec| sec.label.clone())
-        .unwrap_or_default();
-    let rec_title = title.clone();
-    let content = SectionedContent::with_index(
-        input.item_id.clone(),
-        render_kind,
-        title,
-        sections,
-        index,
-    );
-    mgr.set_sections(
-        input.slot,
-        if is_slide && slide_reveals(item.as_ref()) {
-            content.revealing_first_line()
-        } else {
-            content
-        },
-    );
-    record_item(
-        &store,
-        &service,
-        input.slot,
-        if is_slide { "slide" } else { "lyrics" },
-        &rec_title,
-        &label,
-    );
-    display::emit_slot(&app, input.slot, &mgr);
-    Ok(())
+    show_item(&app, mgr.inner(), store.inner(), service.inner(), input.slot, &input.item_id, &input.key).await
 }
 
 #[derive(serde::Deserialize)]

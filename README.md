@@ -11,7 +11,7 @@ controllable display outputs, with the operator always in command.
 | Page | Capabilities |
 |---|---|
 | 📚 **Library** | The Bible in three public-domain versions (KJV, ASV and WEB, 66 books each) + 12 public-domain hymns built in. Read any chapter, or search everything at once (references, quotations, lyric lines). Import your own songs and documents (.txt / .md / .docx, and OpenLyrics / OpenSong .xml) with license tracking; copyrighted imports are automatically marked private. Make custom slides, revealed all at once or one line at a time. |
-| 🖼 **Displays** | Five independent displays, each with its own fullscreen output window on any monitor. Scripture, lyrics, slides, pictures and video, with per-display fonts, colors, backgrounds and transitions (auto-fit — nothing overflows on any screen). **Same as display N** makes one display copy another while keeping its own monitor and look. Two Bible versions side by side, automatic advance, Auto / Manual / Lock control, true previews, saved looks and saved layouts. |
+| 🖼 **Displays** | Five independent displays, each with its own fullscreen output window on any monitor. Scripture, lyrics, slides, pictures and video, with per-display fonts, colors, backgrounds and transitions (auto-fit — nothing overflows on any screen). **Same as display N** makes one display copy another while keeping its own monitor and look; **Speaker’s view of display N** gives the preacher the same text with what comes next and a clock. Two Bible versions side by side, automatic advance, Auto / Manual / Lock control, true previews, saved looks and saved layouts. |
 | 🎙 **Voice** | Fully offline speech-to-text via a vendored whisper.cpp build (no cloud, no data leaving the PC). Microphone/mixer/Bluetooth sources, speech-only vs mixed-church-audio modes, automatic gain control for quiet microphones, live input-level meter and a running transcript, with the scripture it hears beside it. The microphone test and diagnostics report are in Settings. |
 | 🎛 **Live Service** | The operator's control room: a large preview of the active display with Previous / Next / Blank, scripture heard, a service queue, announcements, phone access, named service sessions with a timer and an automatic log, and **Blank all displays**. |
 | 📱 **Phones** | Nothing to install: phones on the same Wi-Fi open the address (or QR code) shown under Live Service → Phones and sign in with a PIN. See below. |
@@ -33,7 +33,7 @@ Windows Firewall.
 
 | PIN | What the phone gets |
 |---|---|
-| **Admin** (6 digits) | A remote control: choose the active display, Previous / Next / Blank, blank all, show or ignore heard scripture, announcements, and remove phones |
+| **Admin** (6 digits) | A remote control: choose the active display, Previous / Next / Blank, blank all, find a verse or song and show it, show or ignore heard scripture, announcements, and remove phones |
 | **Viewer** (4 digits) | A watch-only copy of the screen, following the active display or one you choose |
 
 Changes on the PC reach phones almost at once. Phones can be removed one at a
@@ -182,6 +182,8 @@ New since 0.1.0:
 - A new look on every page and on the phone pages
 - Separate admin and viewer PINs for phones, with almost instant updates
 - "Same as display N", so two screens can show the same thing
+- A speaker’s view for the preacher: the text on display, what comes next and a clock
+- Search on the admin’s phone: type "John 3 16", a title or some words, then show it
 - Only one copy of the app runs at a time, and outputs open faster
 - Library fixes: Delete works, and search results open the right chapter
 

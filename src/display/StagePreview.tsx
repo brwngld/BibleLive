@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { SlotView } from "./api";
+import SpeakerView from "./SpeakerView";
 
 /** Nothing loaded. A blanked display also has kind "blank" but keeps its title. */
 export function isEmpty(v: SlotView) {
@@ -55,6 +56,16 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
       apply();
     }
   }, [c, share, width, hidden]);
+
+  if (view.speaker) {
+    return (
+      <div className="stage-fit" style={{ "--aspect": aspect } as React.CSSProperties}>
+        <div ref={box} className="stage-screen">
+          <SpeakerView view={view} />
+        </div>
+      </div>
+    );
+  }
 
   const copy = (ls: string[]) => (
     <div className="stage-copy">

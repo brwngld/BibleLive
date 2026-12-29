@@ -65,6 +65,8 @@
   .item { padding: 12px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
   .item h3 { font-size: 1rem; font-weight: 600; }
   .item p { margin: 4px 0 10px; }
+  .item + .item { margin-top: 8px; }
+  .item b { color: var(--text); font-weight: 600; }
   .row { display: flex; gap: 8px; }
   .row > * { flex: 1; min-width: 0; }
 
@@ -94,6 +96,15 @@
   <div id="now"></div>
   <div id="where" class="soft"><span id="same"></span><span id="page"></span></div>
   <button id="blankAll" class="danger">Blank all displays</button>
+
+  <section>
+    <h2>Find a verse or song</h2>
+    <form id="find" class="row" role="search">
+      <input id="query" type="search" aria-label="Find a verse or song" placeholder="John 3 16, or words from a song"
+        maxlength="100" autocomplete="off" autocapitalize="off" enterkeyhint="search">
+    </form>
+    <div id="found" role="status"></div>
+  </section>
 
   <section>
     <h2>Scripture heard</h2>
@@ -174,7 +185,7 @@ async function cmd(action, params = {}) {
     if (res.status === 403) { location.replace('/'); return false; } // signed out
     const data = await res.json();
     if (!data.ok) toast(data.error || 'That did not work.');
-    return data.ok;
+    return data.ok && data;
   } catch {
     toast('Cannot reach the church PC.');
     return false;
@@ -210,12 +221,15 @@ function render() {
     });
     now.replaceChildren(text, el('p', 'label', c.label));
   }
-  $('same').textContent = s.follow ? 'Same as display ' + s.follow : '';
+  $('same').textContent = s.follow ? (s.speaker ? 'Speaker’s view of display ' : 'Same as display ') + s.follow : '';
   $('page').textContent = !isEmpty(s) && c.page || '';
   $('prev').disabled = isBlank(s);
   $('next').disabled = !c.hasNext;
   $('blank').disabled = isEmpty(s);
   $('blank').textContent = s.blank ? 'Bring back' : 'Blank';
+
+  // Results stay as they are while the display changes; only the target moves.
+  for (const b of $('found').querySelectorAll('button')) b.textContent = 'Show on ' + s.slot;
 
   const all = state.slots.every((x) => x.blank);
   $('blankAll').textContent = all ? 'Restore all displays' : 'Blank all displays';
@@ -231,11 +245,9 @@ function render() {
     box.append(head, el('p', 'soft', g.preview || ''), row);
     return box;
   }) : [el('p', 'soft', 'Verses the PC hears will appear here.')]));
-  for (const b of $('heard').querySelectorAll('.item + .item')) b.style.marginTop = '8px';
 
   $('phones').replaceChildren(...state.phones.map((p) => {
     const row = el('div', 'item head'), who = el('div');
-    row.style.marginBottom = '8px';
     who.append(el('div', '', p.name),
       el('div', 'soft', [p.role === 'admin' ? 'Admin' : 'Viewer', p.device, p.online ? '' : 'away'].filter(Boolean).join(', ')));
     row.append(who, button('Remove', '', () => cmd('removePhone', { phone: p.id })));
@@ -248,6 +260,29 @@ $('prev').onclick = () => onActive('step', () => ({ delta: -1 }));
 $('next').onclick = () => onActive('step', () => ({ delta: 1 }));
 $('blank').onclick = () => onActive('blank', (s) => ({ value: !s.blank }));
 $('blankAll').onclick = () => cmd('blankAll', { value: !state.slots.every((s) => s.blank) });
+
+// Search as you type. A slow answer never replaces a newer one.
+let typing, searches = 0;
+async function find() {
+  clearTimeout(typing);
+  const text = $('query').value.trim(), mine = ++searches;
+  if (text.length < 2) { $('found').replaceChildren(); return; }
+  const res = await cmd('search', { text });
+  if (mine !== searches || !res) return;
+  $('found').replaceChildren(...(res.found.length ? res.found.map((f) => {
+    const box = el('div', 'item'), head = el('div', 'head'), words = el('p', 'soft');
+    head.append(el('h3', '', f.label), el('span', 'soft', f.source));
+    // Matching words come marked as [word].
+    f.text.split(/\[([^\]]*)\]/).forEach((t, i) => words.append(i % 2 ? el('b', '', t) : t));
+    box.append(head, words, button('Show on ' + (active()?.slot || 1), 'primary', async () => {
+      const slot = active()?.slot || 1;
+      if (await cmd('showItem', { slot, itemId: f.itemId, key: f.key })) toast('Showing on display ' + slot);
+    }));
+    return box;
+  }) : [el('p', 'soft', 'Nothing found. Try fewer words, or a reference like John 3:16.')]));
+}
+$('query').oninput = () => { clearTimeout(typing); typing = setTimeout(find, 300); };
+$('find').onsubmit = (e) => { e.preventDefault(); $('query').blur(); find(); };
 
 const target = () => +$('on').value || active()?.slot || 1;
 $('show').onclick = async () => {

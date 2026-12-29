@@ -1,0 +1,13 @@
+/* The speaker's view. Sizes are shares of its own box (cqw/cqh), so the
+   output window and the small preview look the same. */
+.speaker { width: 100%; height: 100%; container-type: size; }
+.speaker-view { display: flex; flex-direction: column; height: 100%; padding: 3cqh 3cqw; text-align: left; }
+.speaker-view header { display: flex; align-items: baseline; gap: 2.5cqw; font-size: 3cqw; line-height: 1.2; }
+.speaker-view header b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.speaker-view header span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 2cqw; opacity: 0.7; }
+.speaker-view header .speaker-blank { color: #ff9d8a; opacity: 1; font-weight: 700; }
+.speaker-view time { font-size: 5cqw; font-weight: 700; font-variant-numeric: tabular-nums; }
+.speaker-text { flex: 1; min-height: 0; overflow: hidden; margin-top: 2cqh; line-height: 1.3; overflow-wrap: break-word; }
+.speaker-view footer { display: flex; flex-direction: column; flex: 0 0 32cqh; min-height: 0; margin-top: 2cqh; padding-top: 2cqh; border-top: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.speaker-view footer b { font-size: 2.2cqw; line-height: 1.2; }
+.speaker-view footer .speaker-text { margin-top: 1cqh; opacity: 0.8; }

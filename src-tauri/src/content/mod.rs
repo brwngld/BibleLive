@@ -449,18 +449,45 @@ impl ContentStore {
     /// FTS search with a raw (already-quoted) FTS5 query, e.g. exact phrases
     /// used by quote matching.
     pub fn search_phrase(&self, fts_query: &str, limit: i64) -> Result<Vec<SearchHit>, ContentError> {
+        self.search_where(fts_query, "", limit)
+    }
+
+    /// Like `search`, but only in the Bible or only in everything else, so
+    /// the many verses cannot crowd out the songs.
+    /// `exact` wants the words side by side in this order.
+    pub fn search_kind(
+        &self,
+        query: &str,
+        bible: bool,
+        exact: bool,
+        limit: i64,
+    ) -> Result<Vec<SearchHit>, ContentError> {
+        let mut fts_query = build_fts_query(query);
+        if exact {
+            // "a"* "b"* becomes "a b"*
+            fts_query = fts_query.replace("\"* \"", " ");
+        }
+        if fts_query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let only = if bible { "AND ci.item_type = 'bible'" } else { "AND ci.item_type != 'bible'" };
+        self.search_where(&fts_query, only, limit)
+    }
+
+    /// `only` is extra SQL from this file, never from a user.
+    fn search_where(&self, fts_query: &str, only: &str, limit: i64) -> Result<Vec<SearchHit>, ContentError> {
         let conn = self.conn.lock();
-        let mut stmt = conn.prepare(
+        let mut stmt = conn.prepare(&format!(
             "SELECT fts.item_id, fts.section_key, fts.section_label,
                     snippet(search_fts, 0, '[', ']', '…', 14) AS snip,
                     bm25(search_fts) AS rank,
                     ci.item_type, ci.title
              FROM search_fts fts
              JOIN content_items ci ON ci.id = fts.item_id
-             WHERE search_fts MATCH ?1
+             WHERE search_fts MATCH ?1 {only}
              ORDER BY rank
-             LIMIT ?2",
-        )?;
+             LIMIT ?2"
+        ))?;
         let rows = stmt.query_map(params![fts_query, limit], |r| {
             Ok(SearchHit {
                 item_id: r.get(0)?,

@@ -3,10 +3,11 @@
 //! The desktop app serves small mobile pages (no app store, nothing to
 //! install): a phone on the same Wi-Fi opens `http://<pc-ip>:<port>/` and
 //! signs in with a PIN. The admin PIN gives the remote control (displays,
-//! suggestions, announcements, who is connected); the viewer PIN gives a
+//! search, suggestions, announcements, who is connected); the viewer PIN gives a
 //! full-screen, watch-only copy of what is being displayed. See `access`.
 
 mod access;
+mod search;
 
 use crate::commands::{self, NotifyPayload};
 use crate::content::ContentStore;
@@ -650,6 +651,8 @@ fn run_command(app: &AppHandle, body: &str) -> String {
         id: Option<String>,
         phone: Option<u64>,
         text: Option<String>,
+        item_id: Option<String>,
+        key: Option<String>,
         duration_ms: Option<u64>,
     }
     let Ok(cmd) = serde_json::from_str::<Cmd>(body) else {
@@ -697,6 +700,33 @@ fn run_command(app: &AppHandle, body: &str) -> String {
                 ok()
             } else {
                 err("slot out of range")
+            }
+        }
+        "search" => {
+            match search::find(app.state::<ContentStore>().inner(), cmd.text.as_deref().unwrap_or_default()) {
+                Ok(found) => serde_json::json!({ "ok": true, "found": found }).to_string(),
+                Err(e) => err(&e.to_string()),
+            }
+        }
+        "showItem" => {
+            let (Some(slot), Some(item_id), Some(key)) = (cmd.slot, cmd.item_id, cmd.key) else {
+                return err("slot, item and key required");
+            };
+            if !(1..=5).contains(&slot) {
+                return err("slot out of range");
+            }
+            let store = app.state::<ContentStore>();
+            match tauri::async_runtime::block_on(commands::show_item(
+                app,
+                mgr.inner(),
+                store.inner(),
+                service.inner(),
+                slot,
+                &item_id,
+                &key,
+            )) {
+                Ok(()) => ok(),
+                Err(e) => err(&e),
             }
         }
         "respond" => {
