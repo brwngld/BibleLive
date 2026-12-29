@@ -30,6 +30,9 @@ export default function LookPanel({
     run(load);
   }, [run, load]);
 
+  const font = FONT_OPTIONS.find((f) => f.value === style.fontFamily);
+  const localFont = FONT_OPTIONS.find((f) => f.value === font?.local)?.label;
+
   function update(patch: Partial<SlotStyle>) {
     const next = { ...style, ...patch };
     setStyle(next);
@@ -75,12 +78,21 @@ export default function LookPanel({
           value={style.fontFamily}
           onChange={(e) => update({ fontFamily: e.currentTarget.value })}
         >
-          {FONT_OPTIONS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
+          {[true, false].map((full) => (
+            <optgroup key={String(full)} label={full ? "With ɛ, ɔ and all Twi and Ewe letters" : "English letters only"}>
+              {FONT_OPTIONS.filter((f) => !f.local === full).map((f) => (
+                <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
+                  {f.label}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
+        {localFont && (
+          <span className="hint">
+            {font?.label} has no ɛ or ɔ, so Twi and Ewe text is shown in {localFont}.
+          </span>
+        )}
       </label>
       <label>
         Largest text size: {style.fontSize.toFixed(1)}

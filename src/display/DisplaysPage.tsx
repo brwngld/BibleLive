@@ -7,6 +7,7 @@ import {
   type MonitorInfo,
   type SlotView,
 } from "./api";
+import { BIBLE_VERSIONS } from "../library/types";
 import DeleteButton from "../DeleteButton";
 import PageError from "../PageError";
 import Icon from "../Icon";
@@ -369,9 +370,11 @@ function ShowPanel({
           }}
         >
           <option value="">Off</option>
-          <option value="kjv">KJV</option>
-          <option value="asv">ASV</option>
-          <option value="web">WEB</option>
+          {BIBLE_VERSIONS.map((v) => (
+            <option key={v.code} value={v.code}>
+              {v.name}
+            </option>
+          ))}
         </select>
       </label>
       <label>

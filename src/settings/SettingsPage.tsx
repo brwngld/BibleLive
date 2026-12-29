@@ -32,7 +32,7 @@ type Run = (fn: () => Promise<unknown>) => Promise<void>;
 const MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/";
 
 /** One setting: what it is on the left, its control on the right. */
-function Setting({ name, hint, children }: { name: string; hint?: ReactNode; children: ReactNode }) {
+function Setting({ name, hint, children }: { name: string; hint?: ReactNode; children?: ReactNode }) {
   return (
     <div className="setting">
       <div>
@@ -392,6 +392,10 @@ function About({ run, onAction }: { run: Run; onAction: (a: MenuAction) => void 
           </span>
         )}
       </Setting>
+      <Setting
+        name="Bibles"
+        hint="KJV, ASV and WEB are in the public domain. Asante Twi and Akuapem Twi: © 1996, 2020 Biblica, Inc. Ewe: © 1988, 2006, 2020 Biblica, Inc. The Twi and Ewe Bibles are used under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), with headings and notes left out. The originals are free at www.biblica.com and open.bible."
+      />
       <Setting name="Keyboard shortcuts" hint="Also in the Menu at the bottom left.">
         <button onClick={() => onAction({ kind: "shortcuts" })}>Show shortcuts</button>
       </Setting>

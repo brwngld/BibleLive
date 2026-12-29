@@ -26,6 +26,7 @@
 .item-text > * { max-width: 68ch; }
 .chapter h2 { font-size: 1.3rem; }
 .page .chapter p { margin-top: 12px; font-size: 1.07rem; line-height: 1.8; }
+.page .chapter .chapter-credit { margin-top: 28px; color: var(--soft); font-size: 0.8rem; line-height: 1.5; }
 .chapter sup { color: var(--soft); font-size: 0.7em; }
 .verse-focus { background: #f0b34733; border-radius: 4px; padding: 1px 2px; }
 .verse-block { margin-bottom: 22px; font-size: 1.07rem; line-height: 1.6; }

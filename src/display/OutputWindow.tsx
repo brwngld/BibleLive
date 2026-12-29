@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { displayApi, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
+import { displayApi, fontFor, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 
 /**
@@ -210,7 +210,8 @@ export default function OutputWindow({ slot }: { slot: number }) {
 
   const blank = !view || view.blank || view.kind === "blank";
   const style = view?.style;
-  const font = style?.fontFamily ?? "Georgia, 'Times New Roman', serif";
+  const chosen = style?.fontFamily ?? "Georgia, 'Times New Roman', serif";
+  const font = view ? fontFor(chosen, view) : chosen;
   const size = style?.fontSize ?? 6.5;
   const textColor = style?.textColor ?? "#ffffff";
   const bgColor = style?.bgColor ?? "#000000";

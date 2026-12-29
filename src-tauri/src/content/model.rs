@@ -128,7 +128,12 @@ impl ContentItem {
             .unwrap_or("")
             .trim()
             .to_string();
-        let slug = slugify(&book);
+        // Verse keys are the same in every language: the Twi Yohane 3:16 is
+        // john.3.16 too, which is what lets two versions stand side by side.
+        let slug = match self.metadata.get("slug").and_then(Value::as_str) {
+            Some(slug) => slug.to_string(),
+            None => slugify(&book),
+        };
         let mut out = Vec::new();
         if let Some(chapters) = self.body.get("chapters").and_then(Value::as_array) {
             for (ci, chapter) in chapters.iter().enumerate() {
@@ -213,6 +218,31 @@ pub fn slugify(s: &str) -> String {
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
         .join("-")
+}
+
+/// The letters most keyboards have, for the ones they do not: "Onyankopɔn"
+/// can be typed as "Onyankopon". One letter always becomes one letter.
+pub fn plain_letters(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'ɔ' => 'o',
+            'Ɔ' => 'O',
+            'ɛ' => 'e',
+            'Ɛ' => 'E',
+            'ɖ' => 'd',
+            'Ɖ' => 'D',
+            'ƒ' => 'f',
+            'Ƒ' => 'F',
+            'ŋ' => 'n',
+            'Ŋ' => 'N',
+            'ɣ' => 'g',
+            'Ɣ' => 'G',
+            'ʋ' => 'v',
+            'Ʋ' => 'V',
+            'ʼ' => '\'',
+            _ => c,
+        })
+        .collect()
 }
 
 /// Strip KJV supplied-word braces: "{it was}" -> "it was".

@@ -30,7 +30,16 @@ export interface ContentSummary {
   createdAt: string;
 }
 
-export const BIBLE_VERSIONS = ["KJV", "ASV", "WEB"] as const;
+/** The Bibles that come with the app. Books are items `bible-{code}-{book}`,
+ *  titled "John (KJV)". */
+export const BIBLE_VERSIONS = [
+  { code: "kjv", name: "KJV" },
+  { code: "asv", name: "ASV" },
+  { code: "web", name: "WEB" },
+  { code: "asante", name: "Asante Twi" },
+  { code: "akuapem", name: "Akuapem Twi" },
+  { code: "ewe", name: "Ewe" },
+] as const;
 
 export type SortMode = "title-asc" | "title-desc" | "added-desc" | "added-asc" | "canonical";
 export type Testament = "ot" | "nt" | null;

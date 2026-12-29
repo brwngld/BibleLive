@@ -7,7 +7,7 @@
 //! full-screen, watch-only copy of what is being displayed. See `access`.
 
 mod access;
-mod search;
+pub mod search;
 
 use crate::commands::{self, NotifyPayload};
 use crate::content::ContentStore;

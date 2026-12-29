@@ -16,7 +16,7 @@ and copy it to a USB drive or shared folder:
 
 - Windows 10 or 11, 64-bit
 - **Nothing else.** The app is fully self-contained: the user interface,
-  Bible (KJV, ASV, WEB), hymn collection, SQLite database, and the Whisper speech engine
+  Bibles (KJV, ASV, WEB, Asante Twi, Akuapem Twi, Ewe), hymn collection, SQLite database, and the Whisper speech engine
   are all built into the exe. No Visual C++ redistributable, no .NET, no
   internet connection needed.
 - **WebView2 Runtime** — already built into up-to-date Windows 10/11. If the
@@ -29,7 +29,7 @@ and copy it to a USB drive or shared folder:
 1. Copy `BibleLive_<version>_x64-setup.exe` to the target PC and run it.
 2. Follow the installer (choose per-user or all-users). A desktop shortcut
    is created.
-3. Launch BibleLive — the Bible (KJV, ASV and WEB) and 12 public-domain hymns are
+3. Launch BibleLive — the Bible (KJV, ASV, WEB, Asante Twi, Akuapem Twi and Ewe) and 12 public-domain hymns are
    seeded automatically on first start.
 
 ## Voice (speech-to-text) on the target PC

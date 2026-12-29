@@ -112,20 +112,55 @@ export const THEME_PRESETS: { name: string; hint: string; style: Partial<SlotSty
   },
 ];
 
-export const FONT_OPTIONS = [
-  { value: "Georgia, 'Times New Roman', serif", label: "Georgia (serif)" },
-  { value: "'Times New Roman', serif", label: "Times New Roman" },
-  { value: "Cambria, serif", label: "Cambria" },
-  { value: "'Book Antiqua', 'Palatino Linotype', serif", label: "Book Antiqua" },
+/** Letters of Twi and Ewe that some fonts lack. */
+const LOCAL_LETTERS = /[ɔƆɛƐɖƉƒƑŋŊɣƔʋƲʼẽẼ\u0300-\u036f]/;
+
+export interface FontOption {
+  value: string;
+  label: string;
+  /** For a font without those letters: the most similar one that has them. */
+  local?: string;
+}
+
+/** Fonts that come with Windows 10 and 11, so a look works on any PC. Book
+ *  Antiqua comes with Office; without it, Palatino takes its place. */
+export const FONT_OPTIONS: FontOption[] = [
   { value: "Arial, sans-serif", label: "Arial" },
-  { value: "'Segoe UI', sans-serif", label: "Segoe UI" },
-  { value: "Verdana, sans-serif", label: "Verdana" },
-  { value: "Tahoma, sans-serif", label: "Tahoma" },
-  { value: "'Trebuchet MS', sans-serif", label: "Trebuchet MS" },
+  { value: "'Arial Black', Arial, sans-serif", label: "Arial Black", local: "'Segoe UI Black', 'Segoe UI', sans-serif" },
+  { value: "Bahnschrift, 'Segoe UI', sans-serif", label: "Bahnschrift" },
   { value: "Calibri, sans-serif", label: "Calibri" },
-  { value: "'Comic Sans MS', cursive", label: "Comic Sans MS" },
+  { value: "Cambria, serif", label: "Cambria" },
+  { value: "Consolas, monospace", label: "Consolas" },
+  { value: "Corbel, sans-serif", label: "Corbel" },
   { value: "'Courier New', monospace", label: "Courier New" },
+  { value: "Ebrima, sans-serif", label: "Ebrima" },
+  { value: "'Segoe UI', sans-serif", label: "Segoe UI" },
+  { value: "'Segoe UI Semibold', 'Segoe UI', sans-serif", label: "Segoe UI Semibold" },
+  { value: "'Segoe UI Black', 'Segoe UI', sans-serif", label: "Segoe UI Black" },
+  { value: "Tahoma, sans-serif", label: "Tahoma" },
+  { value: "'Times New Roman', serif", label: "Times New Roman" },
+  { value: "'Book Antiqua', 'Palatino Linotype', serif", label: "Book Antiqua", local: "Cambria, serif" },
+  { value: "Candara, sans-serif", label: "Candara", local: "Corbel, sans-serif" },
+  { value: "'Comic Sans MS', cursive", label: "Comic Sans MS", local: "Corbel, sans-serif" },
+  { value: "Constantia, serif", label: "Constantia", local: "Cambria, serif" },
+  { value: "'Franklin Gothic Medium', Arial, sans-serif", label: "Franklin Gothic", local: "'Segoe UI Semibold', 'Segoe UI', sans-serif" },
+  { value: "Georgia, 'Times New Roman', serif", label: "Georgia", local: "Cambria, serif" },
+  { value: "Impact, sans-serif", label: "Impact", local: "'Segoe UI Black', 'Segoe UI', sans-serif" },
+  { value: "'Palatino Linotype', serif", label: "Palatino", local: "Cambria, serif" },
+  { value: "'Trebuchet MS', sans-serif", label: "Trebuchet MS", local: "'Segoe UI', sans-serif" },
+  { value: "Verdana, sans-serif", label: "Verdana", local: "Tahoma, sans-serif" },
 ];
+
+const firstFont = (family: string) => family.split(",")[0].replace(/['"]/g, "").trim();
+
+/** The chosen font, unless the text has letters it would borrow from another
+ *  font, which look too small beside the rest. */
+export function fontFor(chosen: string, c: SlotContent): string {
+  const text = [c.label, ...c.lines, ...(c.pair?.lines ?? [])].join(" ");
+  if (!LOCAL_LETTERS.test(text)) return chosen;
+  const name = firstFont(chosen);
+  return FONT_OPTIONS.find((f) => firstFont(f.value) === name)?.local ?? chosen;
+}
 
 export interface SlotView {
   slot: number;
@@ -141,7 +176,7 @@ export interface SlotView {
   speaker: boolean;
   /** What Next will show; only sent for the speaker's view. */
   next: { label: string; lines: string[] } | null;
-  /** Second Bible version shown beside scripture: null | "kjv" | "asv". */
+  /** Second Bible version shown beside scripture: null, or a code from BIBLE_VERSIONS. */
   pairVersion: string | null;
   /** Auto-advance interval in ms (0 = off). */
   autoAdvanceMs: number;

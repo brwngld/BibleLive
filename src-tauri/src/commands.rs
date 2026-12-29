@@ -169,8 +169,8 @@ pub async fn add_queue_item(
     .map_err(|e| e.to_string())?
 }
 
-/// Parse a typed reference ("John 3:16-18", "first corinthians 13") and
-/// queue the verse range (KJV preferred, falling back to ASV then WEB).
+/// Parse a typed reference ("John 3:16-18", "first corinthians 13", "Yohane
+/// 3:16") and queue the verse range, in the KJV or the language typed.
 #[tauri::command]
 pub async fn add_queue_reference(
     store: State<'_, ContentStore>,
@@ -178,7 +178,9 @@ pub async fn add_queue_reference(
 ) -> Result<String, String> {
     let s = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let r = crate::intelligence::parse_references(&text)
+        let (references, versions) =
+            crate::companion::search::typed_references(&s, &text).map_err(|e| e.to_string())?;
+        let r = references
             .into_iter()
             .next()
             .ok_or_else(|| "no Bible reference found in that text".to_string())?;
@@ -188,12 +190,14 @@ pub async fn add_queue_reference(
             let slug = crate::intelligence::canonical_book_slug(&r.book);
             keys = vec![format!("{}.{}.1", slug, r.chapter)];
         }
-        for version in ["kjv", "asv", "web"] {
+        for version in versions {
             let item_id = format!("bible-{version}-{}", keys[0].split('.').next().unwrap());
-            if s.get_item(&item_id).map(|o| o.is_some()).unwrap_or(false) {
-                s.queue_add(&item_id, &keys[0], &r.label(), &item_title(&s, &item_id), "scripture")
+            let first = s.get_sections_by_keys(&item_id, &keys[..1]).map_err(|e| e.to_string())?;
+            if let Some(verse) = first.first() {
+                let label = crate::companion::search::local_label(&item_id, &verse.label, &r);
+                s.queue_add(&item_id, &keys[0], &label, &item_title(&s, &item_id), "scripture")
                     .map_err(|e| e.to_string())?;
-                return Ok(r.label());
+                return Ok(label);
             }
         }
         Err(format!("{} is not in the bundled library", r.label()))
@@ -827,16 +831,9 @@ async fn load_scripture_sections(
 /// "asv" → "bible-asv-1-corinthians". The same translation, or a
 /// non-Bible item, does not pair.
 fn companion_bible_id(item_id: &str, version: &str) -> Option<String> {
-    for from in ["kjv", "asv", "web"] {
-        if let Some(book) = item_id.strip_prefix(&format!("bible-{from}-")) {
-            return if from == version {
-                None
-            } else {
-                Some(format!("bible-{version}-{book}"))
-            };
-        }
-    }
-    None
+    let from = crate::content::seed::bible_of(item_id)?.code;
+    let book = item_id.strip_prefix(&format!("bible-{from}-"))?;
+    (from != version).then(|| format!("bible-{version}-{book}"))
 }
 
 /// Slide sets default to bullet-build (line-by-line reveal); a set saved
@@ -1100,7 +1097,7 @@ pub struct PairInput {
     pub version: Option<String>,
 }
 
-/// Turn two-version display on/off for a slot ("kjv" | "asv" | "web" | null).
+/// Turn two-version display on/off for a slot (a bundled Bible's code, or null).
 /// When scripture is already on the slot, the second column appears (or
 /// disappears) immediately at the current verse.
 #[tauri::command]
@@ -1110,9 +1107,8 @@ pub async fn set_slot_pair(
     store: State<'_, ContentStore>,
     input: PairInput,
 ) -> Result<(), String> {
-    match input.version.as_deref() {
-        None | Some("kjv") | Some("asv") | Some("web") => {}
-        Some(other) => return Err(format!("unknown version: {other}")),
+    if let Some(other) = input.version.as_deref().filter(|v| !crate::content::seed::is_bible(v)) {
+        return Err(format!("unknown version: {other}"));
     }
     let slot = mgr.source_of(input.slot);
     mgr.set_pair_version(slot, input.version.clone());
@@ -2336,5 +2332,9 @@ mod tests {
         assert_eq!(companion_bible_id("bible-kjv-john", "kjv"), None);
         assert_eq!(companion_bible_id("hymn-amazing-grace", "asv"), None);
         assert_eq!(companion_bible_id("bible-niv-john", "asv"), None);
+        assert_eq!(
+            companion_bible_id("bible-kjv-1-john", "asante").as_deref(),
+            Some("bible-asante-1-john")
+        );
     }
 }

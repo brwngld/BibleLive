@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { SlotView } from "./api";
+import { fontFor, type SlotView } from "./api";
 import "./speaker.css";
 
 /**
@@ -8,14 +8,14 @@ import "./speaker.css";
  */
 export default function SpeakerView({ view }: { view: SlotView }) {
   const c = view.content;
-  const { fontFamily, fontSize, textColor, bgColor } = c.style;
+  const { fontSize, textColor, bgColor } = c.style;
   const empty = !c.title && !c.label;
   const media = c.imagePath || c.videoPath;
   const where = view.blank ? "Screen is blank" : c.kind === "lyrics" ? c.title : c.page;
 
   return (
     <div className="speaker">
-      <div className="speaker-view" style={{ fontFamily, color: textColor, backgroundColor: bgColor }}>
+      <div className="speaker-view" style={{ fontFamily: fontFor(c.style.fontFamily, c), color: textColor, backgroundColor: bgColor }}>
         <header>
           <b>{empty ? "" : c.label || c.title}</b>
           <span className={view.blank ? "speaker-blank" : ""}>{empty ? "" : where}</span>

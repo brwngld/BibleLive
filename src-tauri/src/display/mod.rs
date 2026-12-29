@@ -669,7 +669,7 @@ impl DisplayManager {
     }
 
     pub fn set_pair_version(&self, slot: u8, version: Option<String>) {
-        let v = version.filter(|v| v == "kjv" || v == "asv" || v == "web");
+        let v = version.filter(|v| crate::content::seed::is_bible(v));
         let mut slots = self.slots.lock();
         let source = source_index(&slots, slot);
         slots[source].pair_version = v;

@@ -150,9 +150,15 @@ impl ContentStore {
             tx.commit()?;
         }
 
+        if version > 0 && version < seed::LOCAL_BIBLES_VERSION {
+            let tx = conn.transaction()?;
+            bring_up_to_date(&tx)?;
+            tx.commit()?;
+        }
+
         conn.execute_batch(&format!(
             "PRAGMA user_version = {};",
-            seed::SLIDES_VERSION.max(seed::BIBLE_TEXT_VERSION).max(1)
+            seed::SLIDES_VERSION.max(seed::BIBLE_TEXT_VERSION).max(seed::LOCAL_BIBLES_VERSION)
         ))?;
         let store = Self {
             conn: Arc::new(parking_lot::Mutex::new(conn)),
@@ -271,6 +277,8 @@ impl ContentStore {
                 tx.execute(&sql, params.as_slice())?;
             }
         }
+        // A backup from an older version lacks what was added since.
+        bring_up_to_date(&tx)?;
         tx.commit()?;
         Ok(())
     }
@@ -443,13 +451,13 @@ impl ContentStore {
         if fts_query.is_empty() {
             return Ok(Vec::new());
         }
-        self.search_phrase(&fts_query, limit)
+        self.search_where(&fts_query, "", limit)
     }
 
     /// FTS search with a raw (already-quoted) FTS5 query, e.g. exact phrases
     /// used by quote matching.
     pub fn search_phrase(&self, fts_query: &str, limit: i64) -> Result<Vec<SearchHit>, ContentError> {
-        self.search_where(fts_query, "", limit)
+        self.search_where(fts_query, "AND (ci.item_type != 'bible' OR ci.language = 'en')", limit)
     }
 
     /// Like `search`, but only in the Bible or only in everything else, so
@@ -481,7 +489,8 @@ impl ContentStore {
             "SELECT fts.item_id, fts.section_key, fts.section_label,
                     snippet(search_fts, 0, '[', ']', '…', 14) AS snip,
                     bm25(search_fts) AS rank,
-                    ci.item_type, ci.title
+                    ci.item_type, ci.title,
+                    ci.item_type = 'bible' AND ci.language = 'en'
              FROM search_fts fts
              JOIN content_items ci ON ci.id = fts.item_id
              WHERE search_fts MATCH ?1 {only}
@@ -489,7 +498,7 @@ impl ContentStore {
              LIMIT ?2"
         ))?;
         let rows = stmt.query_map(params![fts_query, limit], |r| {
-            Ok(SearchHit {
+            let hit = SearchHit {
                 item_id: r.get(0)?,
                 section_key: r.get(1)?,
                 section_label: r.get(2)?,
@@ -497,7 +506,48 @@ impl ContentStore {
                 rank: r.get(4)?,
                 item_type: ItemType::from_str_lossy(&r.get::<_, String>(5)?),
                 item_title: r.get(6)?,
-            })
+            };
+            Ok((hit, r.get::<_, bool>(7)?))
+        })?;
+        let hits = rows.collect::<Result<Vec<_>, _>>()?;
+
+        // The index holds plain letters; give back the real spelling. The
+        // English Bibles have none of these letters.
+        let mut original = conn.prepare(
+            "SELECT section_label, text FROM search_index WHERE item_id = ?1 AND section_key = ?2",
+        )?;
+        let mut out = Vec::with_capacity(hits.len());
+        for (mut hit, english) in hits {
+            if !english {
+                let row = original
+                    .query_row(params![hit.item_id, hit.section_key], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    })
+                    .optional()?;
+                if let Some((label, text)) = row {
+                    hit.section_label = label;
+                    hit.snippet = original_spelling(&hit.snippet, &text);
+                }
+            }
+            out.push(hit);
+        }
+        Ok(out)
+    }
+
+    /// Every name of every book in the Bibles that are not English, as (name,
+    /// short name, English name, version code).
+    pub fn local_book_names(&self) -> Result<Vec<(String, String, String, String)>, ContentError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare(
+            "SELECT json_extract(metadata, '$.book'), COALESCE(json_extract(metadata, '$.short'), ''),
+                    json_extract(metadata, '$.english'), id
+             FROM content_items
+             WHERE item_type = 'bible' AND json_extract(metadata, '$.english') IS NOT NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let id: String = r.get(3)?;
+            let code = id.split('-').nth(1).unwrap_or_default().to_string();
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, code))
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
@@ -791,22 +841,74 @@ fn insert_search_row(
     label: &str,
     text: &str,
 ) -> Result<(), ContentError> {
-    tx.execute(
+    tx.prepare_cached(
         "INSERT INTO search_index (item_id, section_key, section_label, text)
          VALUES (?1, ?2, ?3, ?4)",
-        params![item_id, key, label, text],
-    )?;
-    tx.execute(
+    )?
+    .execute(params![item_id, key, label, text])?;
+    insert_fts_row(tx, item_id, key, label, text)
+}
+
+fn insert_fts_row(
+    tx: &rusqlite::Transaction,
+    item_id: &str,
+    key: &str,
+    label: &str,
+    text: &str,
+) -> Result<(), ContentError> {
+    tx.prepare_cached(
         "INSERT INTO search_fts (text, section_label, item_id, section_key)
          VALUES (?1, ?2, ?3, ?4)",
-        params![text, label, item_id, key],
-    )?;
+    )?
+    .execute(params![model::plain_letters(text), model::plain_letters(label), item_id, key])?;
     Ok(())
+}
+
+/// Give a library from an older version, or from an older backup, the Bibles
+/// added since and a search index of plain letters.
+fn bring_up_to_date(tx: &rusqlite::Transaction) -> Result<(), ContentError> {
+    let own: Vec<(String, String, String, String)> = tx
+        .prepare(
+            "SELECT item_id, section_key, section_label, text FROM search_index
+             WHERE item_id NOT LIKE 'bible-%' ORDER BY rowid",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    tx.execute("DELETE FROM search_fts WHERE item_id NOT LIKE 'bible-%'", [])?;
+    for (item_id, key, label, text) in &own {
+        insert_fts_row(tx, item_id, key, label, text)?;
+    }
+    seed::seed_bibles(tx)
+}
+
+/// A search snippet comes from the index, in plain letters. Find the same
+/// place in the original text and keep the [ ] marks.
+fn original_spelling(snippet: &str, original: &str) -> String {
+    let letters: Vec<char> = original.chars().collect();
+    let plain: Vec<char> = model::plain_letters(original).chars().collect();
+    let inner = snippet.strip_prefix('…').unwrap_or(snippet);
+    let inner = inner.strip_suffix('…').unwrap_or(inner);
+    let wanted: Vec<char> = inner.chars().filter(|c| !matches!(c, '[' | ']')).collect();
+    let place = plain.windows(wanted.len().max(1)).position(|w| w == wanted.as_slice());
+    let Some(mut at) = place else { return snippet.to_string() };
+    let mut out = String::new();
+    let mut take = |c: char| {
+        out.push(if matches!(c, '[' | ']') {
+            c
+        } else {
+            at += 1;
+            letters[at - 1]
+        })
+    };
+    inner.chars().for_each(&mut take);
+    let start = if snippet.starts_with('…') && !snippet.is_empty() && inner.len() < snippet.len() { "…" } else { "" };
+    let end = if snippet.ends_with('…') { "…" } else { "" };
+    format!("{start}{out}{end}")
 }
 
 /// Turn a free-text query into an FTS5 query of prefix-AND terms.
 fn build_fts_query(query: &str) -> String {
-    query
+    model::plain_letters(query)
         .split(|c: char| !(c.is_alphanumeric() || c == '\''))
         .filter(|w| !w.is_empty())
         .map(|w| format!("\"{}\"*", w.replace('\'', "''")))
@@ -882,8 +984,8 @@ mod tests {
     fn seeds_and_searches_bundled_library() {
         let store = test_store("seed");
         let stats = store.stats().unwrap();
-        // 66 KJV + 66 ASV + 66 WEB books + 12 hymns + 3 starter slide sets.
-        assert_eq!(stats["total"], serde_json::json!(213));
+        // 66 books in 6 Bibles + 12 hymns + 3 starter slide sets.
+        assert_eq!(stats["total"], serde_json::json!(411));
 
         // Exact quotation should find John 3:16 in BOTH translations.
         let hits = store.search("For God so loved the world", 10).unwrap();
@@ -912,37 +1014,90 @@ mod tests {
         let store = test_store("order");
         let bible = model::ItemType::Bible;
 
-        // Canonical: per bookNumber, ASV before KJV before WEB (title
-        // tiebreak); Genesis first, Revelation (WEB) last.
-        let items = store.list_items(Some(&bible), None, None, "canonical", 250, 0).unwrap();
-        assert_eq!(items.len(), 198); // 66 books × 3 translations
-        assert_eq!(items.first().unwrap().title, "Genesis (ASV)");
-        assert_eq!(items[1].title, "Genesis (KJV)");
-        assert_eq!(items[2].title, "Genesis (WEB)");
-        assert_eq!(items.last().unwrap().title, "Revelation (WEB)");
-        // Matthew (book 40) triplets start at index 117; adjacent.
-        let matthew = items
-            .iter()
-            .position(|i| i.title == "Matthew (ASV)")
-            .unwrap();
-        assert_eq!(matthew, 117);
-        assert_eq!(items[matthew + 1].title, "Matthew (KJV)");
+        // Bible order: all six Genesis books first, all six Revelations last.
+        let items = store.list_items(Some(&bible), None, None, "canonical", 5000, 0).unwrap();
+        assert_eq!(items.len(), 396); // 66 books × 6 Bibles
+        assert!(items[..6].iter().all(|i| i.id.ends_with("-genesis")));
+        assert!(items[390..].iter().all(|i| i.id.ends_with("-revelation")));
+        assert!(items[234..240].iter().all(|i| i.id.ends_with("-matthew")));
 
-        // Old Testament: 39 books × 3, Genesis in, Matthew out.
-        let ot = store.list_items(Some(&bible), None, Some("ot"), "canonical", 250, 0).unwrap();
-        assert_eq!(ot.len(), 117);
-        assert!(ot.iter().any(|i| i.title == "Genesis (KJV)"));
+        // Old Testament: 39 books, Genesis in, Matthew out.
+        let ot = store.list_items(Some(&bible), None, Some("ot"), "canonical", 5000, 0).unwrap();
+        assert_eq!(ot.len(), 39 * 6);
+        assert!(ot.iter().any(|i| i.title == "1 Mose (Asante Twi)"));
         assert!(!ot.iter().any(|i| i.title == "Matthew (KJV)"));
 
-        // New Testament: 27 books × 3, Matthew in, Malachi out.
-        let nt = store.list_items(Some(&bible), None, Some("nt"), "canonical", 250, 0).unwrap();
-        assert_eq!(nt.len(), 81);
+        // New Testament: 27 books, Matthew in, Malachi out.
+        let nt = store.list_items(Some(&bible), None, Some("nt"), "canonical", 5000, 0).unwrap();
+        assert_eq!(nt.len(), 27 * 6);
         assert!(nt.iter().any(|i| i.title == "Matthew (KJV)"));
         assert!(!nt.iter().any(|i| i.title == "Malachi (KJV)"));
 
         // Title descending sorts Z→A.
         let desc = store.list_items(Some(&bible), None, None, "title-desc", 200, 0).unwrap();
         assert!(desc[0].title.as_str() > desc[1].title.as_str());
+    }
+
+    /// Someone updating, or restoring an old backup, gets the Twi and Ewe
+    /// Bibles and keeps their own songs, findable in plain letters.
+    #[test]
+    fn older_libraries_get_the_new_bibles() {
+        let dir = std::env::temp_dir().join(format!("biblelive-test-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = ContentStore::open_at(dir.clone()).unwrap();
+        let song = import::import_text(
+            "my-song".into(),
+            "Me dɔ wo".into(),
+            model::ItemType::Song,
+            "[Verse 1]\nMeyi wo ayɛ Onyankopɔn",
+            "en",
+            "unknown",
+        )
+        .unwrap();
+        store.insert_item(&song).unwrap();
+        store.set_setting("church", "ours").unwrap();
+        {
+            // Back to how version 4 left it.
+            let conn = store.conn.lock();
+            for table in ["search_index", "search_fts"] {
+                for code in ["asante", "akuapem", "ewe"] {
+                    conn.execute(&format!("DELETE FROM {table} WHERE item_id LIKE 'bible-{code}-%'"), []).unwrap();
+                }
+            }
+            conn.execute("DELETE FROM content_items WHERE language != 'en'", []).unwrap();
+            conn.execute("UPDATE search_fts SET text = 'Meyi wo ayɛ Onyankopɔn' WHERE item_id = 'my-song'", []).unwrap();
+            conn.execute_batch("PRAGMA user_version = 4;").unwrap();
+        }
+        let old_backup = store.export_all().unwrap();
+        assert_eq!(store.stats().unwrap()["total"], serde_json::json!(214));
+        drop(store);
+
+        let check = |store: &ContentStore| {
+            assert_eq!(store.stats().unwrap()["total"], serde_json::json!(412));
+            for q in ["ayɛ onyankopɔn", "aye onyankopon"] {
+                let hits = store.search_kind(q, false, false, 5).unwrap();
+                assert_eq!(hits.len(), 1, "{q}");
+                assert_eq!(hits[0].snippet, "Meyi wo [ayɛ] [Onyankopɔn]");
+            }
+            let (_, john) = store.get_chapter_sections("bible-ewe-john", "john.3.16").unwrap().unwrap();
+            assert_eq!((john.len(), john[15].label.as_str()), (36, "Yohanes 3:16"));
+            assert_eq!(store.get_setting("church").unwrap().as_deref(), Some("ours"));
+        };
+        let t = std::time::Instant::now();
+        let store = ContentStore::open_at(dir.clone()).unwrap();
+        println!("update took {} ms", t.elapsed().as_millis());
+        check(&store);
+        store.import_all(&old_backup).unwrap();
+        check(&store);
+        let t = std::time::Instant::now();
+        drop(store);
+        check(&ContentStore::open_at(dir).unwrap());
+        println!("next start and checks took {} ms", t.elapsed().as_millis());
+
+        // Speech is English only, so what it hears is not looked up in Twi.
+        let store = test_store("heard");
+        assert!(store.search_phrase("\"onyankopon\"", 6).unwrap().is_empty());
+        assert!(!store.search("onyankopon", 6).unwrap().is_empty());
     }
 
     #[test]

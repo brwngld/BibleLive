@@ -48,8 +48,8 @@ export default function BibleReader({
           onChange={(e) => onOpen(`bible-${e.currentTarget.value}-${book}`, chapter)}
         >
           {BIBLE_VERSIONS.map((v) => (
-            <option key={v} value={v.toLowerCase()}>
-              {v}
+            <option key={v.code} value={v.code}>
+              {v.name}
             </option>
           ))}
         </select>
@@ -111,6 +111,9 @@ export default function BibleReader({
               );
             })}
           </p>
+          {typeof item.metadata.credit === "string" && (
+            <p className="chapter-credit">{item.metadata.credit}</p>
+          )}
         </article>
       </div>
     </>

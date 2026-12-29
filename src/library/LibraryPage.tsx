@@ -174,7 +174,7 @@ export default function LibraryPage({
                     >
                       <option value="all">All versions</option>
                       {BIBLE_VERSIONS.map((v) => (
-                        <option key={v}>{v}</option>
+                        <option key={v.code}>{v.name}</option>
                       ))}
                     </select>
                     <select

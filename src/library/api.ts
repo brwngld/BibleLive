@@ -27,7 +27,7 @@ export async function listContent(filter: {
       titleQuery: filter.titleQuery ?? null,
       testament: filter.testament ?? null,
       sort: filter.sort ?? "title-asc",
-      limit: 500,
+      limit: 5000,
       offset: 0,
     },
   });

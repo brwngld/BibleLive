@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { SlotView } from "./api";
+import { fontFor, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 
 /** Nothing loaded. A blanked display also has kind "blank" but keeps its title. */
@@ -99,7 +99,7 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
           <div
             className={"stage-text" + (lyrics ? " lyrics" : "") + (c.pair ? " pair" : "")}
             style={{
-              fontFamily: style.fontFamily,
+              fontFamily: fontFor(style.fontFamily, c),
               color: style.textColor,
               textAlign: left ? "left" : "center",
               paddingLeft: left ? (c.pair ? "5cqw" : "7cqw") : undefined,

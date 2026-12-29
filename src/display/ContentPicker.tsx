@@ -75,7 +75,7 @@ export default function ContentPicker({
   const browseItem = (() => {
     if (!browseBook) return null;
     const base = browseBook.id.replace(/^bible-[a-z0-9]+-/, "");
-    return { slug: base, key: `bible-${browseVersion.toLowerCase()}-${base}` };
+    return { slug: base, key: browseBook.id };
   })();
 
   async function showBrowseVerse() {

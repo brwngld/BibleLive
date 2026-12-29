@@ -1,14 +1,14 @@
 //! Search from the admin's phone: a typed reference, a title, or words from
 //! a verse or song, all in one box.
 
-use crate::content::model::{ItemType, SearchHit};
+use crate::content::model::{plain_letters, ItemType, SearchHit};
+use crate::content::seed::{bible_of, BIBLES};
 use crate::content::{ContentError, ContentStore};
-use crate::intelligence::{canonical_book_slug, parse_references};
+use crate::intelligence::{canonical_book_slug, parse_references, Reference};
 use regex::Regex;
 use serde::Serialize;
 use std::sync::OnceLock;
 
-const VERSIONS: [&str; 3] = ["kjv", "asv", "web"];
 const MAX_TITLES: usize = 5;
 const MAX_SONGS: usize = 5;
 const MAX_VERSES: usize = 12;
@@ -43,8 +43,71 @@ fn as_reference(query: &str) -> String {
     }
 }
 
+/// Lower case, plain letters, single spaces: "1Yoh. 4:8" and "1 yoh 4:8" are
+/// the same.
+fn simple(text: &str) -> String {
+    static GLUED: OnceLock<Regex> = OnceLock::new();
+    let text: String = plain_letters(text)
+        .to_lowercase()
+        .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| if c == '.' { ' ' } else { c })
+        .collect();
+    let glued = GLUED.get_or_init(|| Regex::new(r"^\s*([1-3])([a-z])").unwrap());
+    let text = glued.replace(&text, "$1 $2");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// "Yohane 3:16" as "John 3:16", with the versions that call the book Yohane.
+fn from_local_name(store: &ContentStore, query: &str) -> Result<Option<(String, Vec<String>)>, ContentError> {
+    static P: OnceLock<(Regex, Regex)> = OnceLock::new();
+    let (chapter, chapter_and_verse) =
+        P.get_or_init(|| (Regex::new(r"^\s*\d").unwrap(), Regex::new(r"^\s+\d+[\s:,]+\d").unwrap()));
+    let query = simple(query);
+    let mut best: Option<(usize, String, Vec<String>)> = None;
+    for (name, short, english, version) in store.local_book_names()? {
+        for name in [simple(&name), simple(&short)] {
+            // The number may come last, as Ewe has it: "Yohanes 1".
+            let turned = name.split_once(' ').map(|(n, book)| format!("{book} {n}"));
+            for (name, turned) in [(Some(name), false), (turned, true)] {
+                let Some(name) = name.filter(|n| !n.is_empty()) else { continue };
+                let Some(rest) = query.strip_prefix(&name) else { continue };
+                // "yoh 3 16" is John 3:16. Only when a chapter and a verse
+                // still follow is the first number part of the name.
+                let place = if turned { chapter_and_verse } else { chapter };
+                if !place.is_match(rest) {
+                    continue;
+                }
+                // "Mose 1 3:16" is the first book, not a book called Mose.
+                match &mut best {
+                    Some((len, _, _)) if *len > name.len() => {}
+                    Some((len, _, versions)) if *len == name.len() => versions.push(version.clone()),
+                    _ => best = Some((name.len(), format!("{english} {}", rest.trim()), vec![version.clone()])),
+                }
+            }
+        }
+    }
+    Ok(best.map(|(_, english, versions)| (english, versions)))
+}
+
+/// Bible references someone typed, in English, Twi or Ewe, and the versions
+/// to look in: those of the language that was typed come first.
+pub fn typed_references(store: &ContentStore, text: &str) -> Result<(Vec<Reference>, Vec<&'static str>), ContentError> {
+    let mut versions: Vec<&'static str> = BIBLES.iter().map(|b| b.code).collect();
+    let mut found = parse_references(&as_reference(text));
+    // "1 Ti 2:3" is 1 Timothy, not Titus with something in front.
+    let numbered = |s: &str| s.trim_start().starts_with(|c: char| c.is_ascii_digit());
+    if found.first().is_none_or(|r| numbered(text) && !numbered(&r.book)) {
+        if let Some((english, first)) = from_local_name(store, text)? {
+            found = parse_references(&as_reference(&english));
+            versions.sort_by_key(|v| !first.iter().any(|f| f == v));
+        }
+    }
+    Ok((found, versions))
+}
+
 fn version_of(item_id: &str) -> String {
-    item_id.split('-').nth(1).unwrap_or_default().to_uppercase()
+    bible_of(item_id).map(|b| b.name.to_string()).unwrap_or_default()
 }
 
 fn is_song(kind: ItemType) -> bool {
@@ -68,17 +131,18 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
     let mut out = Vec::new();
 
     // 1. A reference, in each version that has the verse.
-    for r in parse_references(&as_reference(query)).into_iter().take(2) {
+    let (references, versions) = typed_references(store, query)?;
+    for r in references.into_iter().take(2) {
         let slug = canonical_book_slug(&r.book);
         let key = format!("{slug}.{}.{}", r.chapter, r.verse.unwrap_or(1));
-        for version in VERSIONS {
+        for version in &versions {
             let item_id = format!("bible-{version}-{slug}");
             if let Some(s) = store.get_sections_by_keys(&item_id, &[key.clone()])?.into_iter().next() {
                 out.push(Found {
+                    source: version_of(&item_id),
+                    label: local_label(&item_id, &s.label, &r),
                     item_id,
                     key: key.clone(),
-                    label: r.label(),
-                    source: version.to_uppercase(),
                     text: s.lines.join(" "),
                 });
             }
@@ -132,6 +196,18 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
     Ok(out)
 }
 
+/// "Yohane 3:16-18" for a Twi verse and "John 3:16-18" for an English one.
+pub fn local_label(item_id: &str, first_verse: &str, r: &Reference) -> String {
+    if bible_of(item_id).is_none_or(|b| b.is_english()) {
+        return r.label();
+    }
+    match (r.verse, r.verse_end) {
+        (Some(from), Some(to)) if to > from => format!("{first_verse}-{to}"),
+        (Some(_), _) => first_verse.to_string(),
+        (None, _) => first_verse.trim_end_matches(":1").to_string(),
+    }
+}
+
 fn from_hit(h: SearchHit, label: String) -> Found {
     Found {
         source: if h.item_type == ItemType::Bible { version_of(&h.item_id) } else { kind_name(h.item_type) },
@@ -164,9 +240,13 @@ mod tests {
 
         for q in ["John 3:16", "john 3 16", "jn 3 16", "Jn. 3.16", "john3:16", "john 3 16-18"] {
             let found = search(q);
-            let ids: Vec<_> = found.iter().take(3).map(|f| f.item_id.as_str()).collect();
-            assert_eq!(ids, ["bible-kjv-john", "bible-asv-john", "bible-web-john"], "{q}");
-            assert!(found[..3].iter().all(|f| f.key == "john.3.16"), "{q}");
+            let ids: Vec<_> = found.iter().map(|f| f.item_id.as_str()).collect();
+            assert_eq!(
+                ids,
+                ["bible-kjv-john", "bible-asv-john", "bible-web-john", "bible-asante-john", "bible-akuapem-john", "bible-ewe-john"],
+                "{q}"
+            );
+            assert!(found.iter().all(|f| f.key == "john.3.16"), "{q}");
         }
         assert_eq!(search("1 cor 13")[0].key, "1-corinthians.13.1", "a chapter starts at verse 1");
         assert_eq!(search("ps 23")[0].key, "psalms.23.1");
@@ -184,9 +264,45 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), verses.len(), "each verse once");
 
-        assert_eq!(search("john 3 16").len(), 3, "a reference and nothing else");
+        assert_eq!(search("john 3 16").len(), 6, "a reference and nothing else");
         search("the");
         search("lo");
+
+        // Twi and Ewe, typed with or without their own letters.
+        for (q, first, label) in [
+            ("Yohane 3:16", "bible-asante-john", "Yohane 3:16"),
+            ("yoh 3 16", "bible-asante-john", "Yohane 3:16"),
+            ("yoh 3 16-18", "bible-asante-john", "Yohane 3:16-18"),
+            ("Asomafoɔ 2:4", "bible-asante-acts", "Asomafoɔ 2:4"),
+            ("asomafoo 2 4", "bible-asante-acts", "Asomafoɔ 2:4"),
+            ("Asomafo 2:4", "bible-akuapem-acts", "Asomafo 2:4"),
+            ("nnwom 23", "bible-asante-psalms", "Nnwom 23"),
+            ("1Mose 1:1", "bible-asante-genesis", "1 Mose 1:1"),
+            ("Mose 1 1:1", "bible-asante-genesis", "1 Mose 1:1"),
+            ("1 Yohanes 4:8", "bible-ewe-1-john", "1 Yohanes 4:8"),
+            ("Yohanes 1 4 8", "bible-ewe-1-john", "1 Yohanes 4:8"),
+            ("nyadedefia 22 21", "bible-ewe-revelation", "Nyaɖeɖefia 22:21"),
+        ] {
+            let found = search(q);
+            assert_eq!(found.len(), 6, "{q}");
+            assert_eq!((found[0].item_id.as_str(), found[0].label.as_str()), (first, label), "{q}");
+        }
+        for q in ["onyankopon doo ewiase", "Onyankopɔn dɔɔ ewiase"] {
+            let found = search(q);
+            assert_eq!((found[0].key.as_str(), found[0].source.as_str()), ("john.3.16", "Asante Twi"), "{q}");
+            assert!(found[0].text.contains("[Onyankopɔn dɔɔ ewiase]"), "{}", found[0].text);
+            assert_eq!(found[0].label, "Yohane 3:16");
+        }
+        assert!(search("mawu lo xexea").iter().any(|f| f.key == "john.3.16"), "Ewe words");
+
+        // Every book by each of its names.
+        for (name, short, english, version) in s.local_book_names().unwrap() {
+            for name in [name, short] {
+                let (refs, _) = typed_references(&s, &format!("{name} 1:1")).unwrap();
+                assert_eq!(refs.first().map(|r| r.book.as_str()), Some(english.as_str()), "{name} in {version}");
+            }
+        }
+
         assert!(search("a").is_empty() && search("  ").is_empty() && search("\"*(").is_empty());
     }
 }

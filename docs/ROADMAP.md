@@ -130,6 +130,11 @@ are designed-in (schemas, command bus) but shipped later.
 - [ ] Partial-quote matching
 - [x] Song import: OpenLyrics + OpenSong XML (PDF remains open)
 - [x] More Bible versions (ASV, WEB) + verse ranges
+- [x] Twi (Asante, Akuapem) and Ewe Bibles: reading, search by local book
+      names, side by side with English
+- [ ] More Ghanaian Bibles: Hausa and Dangme (NT) are openly licensed; Ga,
+      Fante, Dagbani and others need the publisher's permission
+- [ ] Hearing Twi and Ewe speech (needs recordings to test with)
 - [x] Backup / restore of the library
 - [ ] Cloud LLM option (paraphrase/story detection)
 - [ ] Cloud sync (Cloud Edition)
