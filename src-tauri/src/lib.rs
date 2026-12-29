@@ -146,6 +146,7 @@ pub fn run() {
                 mgr.load_styles(&store);
                 mgr.load_pair_versions(&store);
                 mgr.load_auto_advance(&store);
+                mgr.load_follows(&store);
             }
 
             // Whisper models carried inside the installer: resolve them from
@@ -316,6 +317,7 @@ pub fn run() {
             commands::close_slot_output,
             commands::set_slot_scripture,
             commands::set_slot_pair,
+            commands::set_slot_follow,
             commands::set_slot_auto_advance,
             commands::start_companion,
             commands::stop_companion,

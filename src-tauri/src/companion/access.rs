@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 const MAX_FAILS: u32 = 5;
 const LOCKOUT: Duration = Duration::from_secs(60);
 const SESSION_IDLE: Duration = Duration::from_secs(12 * 3600);
-const ONLINE_WINDOW: Duration = Duration::from_secs(10);
+/// Phones ask again at least every 8 seconds (see HOLD in mod.rs).
+const ONLINE_WINDOW: Duration = Duration::from_secs(15);
 const MAX_SESSIONS: usize = 500;
 
 pub const ADMIN_PIN_LEN: usize = 6;
@@ -120,6 +121,11 @@ impl Access {
         }
         s.last_seen = now;
         Some(s.role)
+    }
+
+    /// Role of a signed-in phone, without counting as a sign of life.
+    pub fn role_of(&self, token: &str) -> Option<Role> {
+        self.sessions.iter().find(|s| s.token == token).map(|s| s.role)
     }
 
     pub fn logout(&mut self, token: &str) {

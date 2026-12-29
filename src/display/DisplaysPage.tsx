@@ -124,7 +124,9 @@ export default function DisplaysPage() {
               ))}
             </div>
             <div className="side-body">
-              {side === "show" && <ShowPanel view={view} run={run} onPick={setPicker} />}
+              {side === "show" && (
+                <ShowPanel view={view} slots={slots} run={run} onPick={setPicker} />
+              )}
               {side === "screen" && <ScreenPanel view={view} monitors={monitors} run={run} />}
               {side === "look" && <LookPanel key={view.slot} view={view} run={run} />}
             </div>
@@ -158,7 +160,8 @@ function Layouts({ run }: { run: Run }) {
       {(close) => (
         <>
           <p className="hint">
-            A layout remembers each display’s monitor and whether it is on Auto, Manual or Lock.
+            A layout remembers each display’s monitor and look, whether it is on Auto, Manual or
+            Lock, and which displays show the same thing.
           </p>
           {layouts.map((l) => (
             <div key={l.name} className="layout-row">
@@ -236,7 +239,10 @@ function DisplayCard({
           <b>{slot}</b>
           <span className="card-label">{slotLabel(view)}</span>
           <span className={onScreen ? "live-text" : view.degraded ? "warn-text" : "hint"}>
-            {view.active ? `Active, ${status(view).toLowerCase()}` : status(view)}
+            {[view.active && "Active", view.follow && `Same as ${view.follow}`, status(view)]
+              .filter(Boolean)
+              .map((s, i) => (i ? String(s).toLowerCase() : s))
+              .join(", ")}
           </span>
         </span>
         <StagePreview view={view} aspect={monitor ? monitor.width / monitor.height : 16 / 9} />
@@ -280,10 +286,12 @@ function DisplayCard({
 
 function ShowPanel({
   view,
+  slots,
   run,
   onPick,
 }: {
   view: SlotView;
+  slots: SlotView[];
   run: Run;
   onPick: (kind: PickerKind) => void;
 }) {
@@ -306,8 +314,38 @@ function ShowPanel({
       });
     });
 
+  // Displays that already copy another are left out: they lead to the same one.
+  const leaders = slots.filter((s) => s.slot !== view.slot && !s.follow);
+  const source = (
+    <label>
+      What it shows
+      <select
+        value={view.follow ?? ""}
+        onChange={(e) => {
+          const leader = Number(e.currentTarget.value) || null;
+          run(() => displayApi.setFollow(view.slot, leader));
+        }}
+      >
+        <option value="">Its own content</option>
+        {leaders.map((s) => (
+          <option key={s.slot} value={s.slot}>
+            Same as display {s.slot}
+          </option>
+        ))}
+      </select>
+      {view.follow && (
+        <span className="hint">
+          Changing what is on either display changes both, including Next, Previous and Blank. This
+          one keeps its own monitor and look.
+        </span>
+      )}
+    </label>
+  );
+  if (view.follow) return <div className="fields">{source}</div>;
+
   return (
     <div className="fields">
+      {source}
       <div className="pick-grid">
         <button onClick={() => onPick("scripture")}>Scripture…</button>
         <button onClick={() => onPick("lyrics")}>Song or hymn…</button>
@@ -407,7 +445,10 @@ function ScreenPanel({
             </button>
           ))}
         </div>
-        <span className="hint">{MODES.find(([id]) => id === view.mode)?.[2]}</span>
+        <span className="hint">
+          {MODES.find(([id]) => id === view.mode)?.[2]}
+          {view.follow && ` Shared with display ${view.follow}.`}
+        </span>
       </div>
       <p className="hint">
         {view.active

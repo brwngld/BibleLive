@@ -20,23 +20,23 @@
   .label { font-size: 0.55em; opacity: 0.85; margin-top: 0.7em; }
   .pair .label.main { grid-column: 1 / -1; margin-top: 0; }
   #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  #message { font: 1rem system-ui, sans-serif; color: #94a3b8; text-align: center; padding: 24px; }
+  #message { font: 1rem system-ui, sans-serif; color: #a9a8a3; text-align: center; padding: 24px; }
   #notice {
     position: fixed; left: 50%; bottom: calc(5vh + env(safe-area-inset-bottom)); transform: translateX(-50%);
     width: max-content; max-width: 90vw; padding: 12px 18px; border-radius: 12px; text-align: center;
-    background: rgba(10,15,28,0.92); border: 1px solid rgba(148,163,184,0.4);
+    background: rgba(28,30,32,0.94); border: 1px solid #34373a;
     font: 600 1.1rem system-ui, sans-serif;
   }
   #bar {
     position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 10px; justify-content: center;
-    padding: calc(14px + env(safe-area-inset-top)) 14px 14px; background: rgba(10,15,28,0.94);
+    padding: calc(14px + env(safe-area-inset-top)) 14px 14px; background: rgba(28,30,32,0.96);
   }
   #bar button {
     flex: 1; max-width: 200px; padding: 14px; font: 600 1rem system-ui, sans-serif;
-    color: #fff; background: #1e293b; border: 1px solid #475569; border-radius: 8px;
+    color: #eceae6; background: #292c2f; border: 0; border-radius: 6px;
   }
-  #bar #leave { background: #991b1b; border-color: #b91c1c; }
-  #offline { position: fixed; right: 10px; bottom: 10px; font: 0.8rem system-ui, sans-serif; color: #fbbf24; }
+  #bar #full { background: #f0b347; color: #1d1504; }
+  #offline { position: fixed; right: 10px; bottom: 10px; font: 0.8rem system-ui, sans-serif; color: #f0b347; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -56,7 +56,7 @@
 const $ = (id) => document.getElementById(id);
 const root = document.documentElement;
 const canFull = !!(root.requestFullscreen || root.webkitRequestFullscreen);
-let last = '', view = null, barTimer;
+let version = '', view = null, barTimer;
 
 function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
 async function goFull() {
@@ -147,19 +147,40 @@ function fit() {
 }
 addEventListener('resize', fit);
 
-async function poll() {
+// Asks for the state and shows it. The PC holds the next request until
+// something changes, so updates arrive at once without asking all the time.
+let asking, retry;
+async function watch(path, show, online) {
+  clearTimeout(retry);
+  asking?.abort();
+  const mine = asking = new AbortController();
+  // The PC answers a first request at once and later ones within 8 seconds;
+  // longer means the connection is gone.
+  const tooLong = setTimeout(() => mine.abort(), version ? 15000 : 5000);
+  let wait = 0;
   try {
-    const res = await fetch('/view');
+    const res = await fetch(path + '?seen=' + version, { signal: mine.signal });
     if (res.status === 403) { location.replace('/'); return; } // access removed
-    const text = await res.text();
-    $('offline').hidden = true;
-    if (text !== last) { last = text; view = JSON.parse(text); render(); }
+    if (res.status === 200) {
+      const data = await res.json();
+      version = res.headers.get('X-Version');
+      show(data);
+    } else if (res.status !== 204) throw new Error(res.status);
+    online(true);
   } catch {
-    $('offline').hidden = false;
+    if (asking !== mine) return; // a newer request took over
+    online(false);
+    version = ''; // ask for a full, immediate answer next time
+    wait = 1000;
+  } finally {
+    clearTimeout(tooLong);
   }
-  setTimeout(poll, 1000);
+  if (asking === mine) retry = setTimeout(watch, wait, path, show, online);
 }
-poll();
+const start = () => watch('/view', (v) => { view = v; render(); }, (on) => { $('offline').hidden = on; });
+start();
+// Phones pause pages in the background; catch up the moment it is opened.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) start(); });
 </script>
 </body>
 </html>

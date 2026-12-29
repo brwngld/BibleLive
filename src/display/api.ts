@@ -135,6 +135,8 @@ export interface SlotView {
   windowOpen: boolean;
   degraded: boolean;
   active: boolean;
+  /** The display this one copies ("Same as display N"), or null. */
+  follow: number | null;
   /** Second Bible version shown beside scripture: null | "kjv" | "asv". */
   pairVersion: string | null;
   /** Auto-advance interval in ms (0 = off). */
@@ -166,6 +168,8 @@ export const displayApi = {
     invoke("set_slot_scripture", { input: { slot, itemId, keys } }),
   setPair: (slot: number, version: string | null) =>
     invoke("set_slot_pair", { input: { slot, version } }),
+  setFollow: (slot: number, leader: number | null) =>
+    invoke("set_slot_follow", { slot, leader }),
   setAutoAdvance: (slot: number, seconds: number) =>
     invoke("set_slot_auto_advance", { slot, seconds }),
   templates: () => invoke<ThemeTemplate[]>("list_theme_templates"),

@@ -2,124 +2,166 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <title>BibleLive Remote</title>
 <style>
-  :root { color-scheme: dark; }
+  /* Colours match the app's src/styles.css: amber is "live or next", red is "goes dark". */
+  :root {
+    --bg: #131415; --surface: #1c1e20; --control: #292c2f; --line: #34373a;
+    --text: #eceae6; --soft: #a9a8a3; --amber: #f0b347; --on-amber: #1d1504; --red: #b3372f;
+    color-scheme: dark;
+  }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   body {
-    margin: 0; background: #0b1220; color: #e2e8f0;
+    margin: 0; background: var(--bg); color: var(--text); line-height: 1.4;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-    padding: 12px; padding-bottom: 90px;
+    padding: calc(12px + env(safe-area-inset-top)) 14px calc(104px + env(safe-area-inset-bottom));
   }
-  h1 { font-size: 1.05em; margin: 4px 0 2px; }
-  .sub { color: #64748b; font-size: 0.8em; margin-bottom: 12px; }
-  .card {
-    background: #0f172a; border: 1px solid #1e293b; border-radius: 12px;
-    padding: 10px; margin-bottom: 12px;
+  main { max-width: 560px; margin: 0 auto; }
+  h1, h2, h3, p { margin: 0; }
+  h2 { font-size: 1.05rem; font-weight: 600; }
+  header, .head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .mark {
+    display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px;
+    background: var(--amber); color: var(--on-amber); font: 700 1.25rem Georgia, serif;
   }
-  .card h2 { font-size: 0.8em; color: #94a3b8; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.06em; }
-  .grid { display: grid; gap: 6px; }
-  button {
-    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
-    border-radius: 8px; padding: 8px 6px; font-size: 0.95em;
+  h1 { flex: 1; font-size: 1.1rem; font-weight: 600; }
+  .soft { color: var(--soft); font-size: 0.9rem; }
+  .lost { color: #ff9d8a; font-weight: 600; }
+  button, input, select {
+    min-height: 46px; border: 0; border-radius: 6px; font: inherit; color: var(--text); background: var(--control);
   }
-  button:active { background: #334155; }
-  button.primary { background: #1d4ed8; border-color: #1d4ed8; }
-  button.danger { background: #7f1d1d; border-color: #991b1b; }
-  .slot { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; text-align: left; }
-  .slot .num { font-weight: 700; width: 2.2em; }
-  .slot .lbl { flex: 1; min-width: 0; font-size: 0.9em; color: #cbd5e1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .slot.blank .lbl { color: #64748b; }
-  .slot.active { border-color: #3b82f6; background: rgba(59,130,246,0.15); }
-  .slot .row { display: flex; gap: 6px; }
-  .slot .row button { width: 44px; height: 44px; padding: 0; }
-  .sug { border-bottom: 1px solid #1e293b; padding: 8px 2px; }
-  .sug:last-child { border-bottom: none; }
-  .sug .head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 0.92em; }
-  .sug .conf { color: #64748b; font-weight: 400; }
-  .sug .prev { color: #94a3b8; font-size: 0.82em; margin: 3px 0 6px; }
-  .sug .acts { display: flex; gap: 6px; }
-  .sug .acts button { flex: 1; }
-  input, select {
-    background: #1e293b; border: 1px solid #334155; color: #e2e8f0;
-    border-radius: 8px; padding: 9px; font-size: 0.95em; width: 100%;
+  button { padding: 0 14px; touch-action: manipulation; }
+  button:active { filter: brightness(1.25); }
+  button:disabled { opacity: 0.4; }
+  button.primary { background: var(--amber); color: var(--on-amber); font-weight: 600; }
+  button.danger { background: var(--red); color: #fff; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  input, select { width: 100%; padding: 0 12px; font-size: 1rem; }
+  input { background: var(--surface); border: 1px solid var(--line); }
+
+  #tabs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 14px 0 10px; }
+  #tabs button { min-height: 56px; padding: 6px 4px; background: var(--surface); }
+  #tabs button[aria-pressed="true"] { background: var(--control); box-shadow: inset 0 -3px var(--amber); }
+  #tabs b, #tabs span { display: block; }
+  #tabs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 0.72rem; }
+
+  #now {
+    display: flex; flex-direction: column; justify-content: center; min-height: 170px; padding: 18px;
+    border: 1px solid var(--line); border-radius: 6px; background: #000; color: #fff; text-align: center;
   }
-  .rowline { display: flex; gap: 6px; margin-top: 6px; }
-  .status { position: fixed; left: 0; right: 0; bottom: 0; background: #0f172a;
-    border-top: 1px solid #1e293b; padding: 8px 12px; display: flex;
-    justify-content: space-between; align-items: center; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-  .dot.on { background: #22c55e; } .dot.off { background: #64748b; }
-  .empty { color: #475569; font-size: 0.85em; }
-  .toast { position: fixed; top: 10px; left: 50%; transform: translateX(-50%);
-    background: #1d4ed8; color: #fff; padding: 7px 14px; border-radius: 18px;
-    font-size: 0.85em; opacity: 0; transition: opacity 0.25s; pointer-events: none; z-index: 5; }
-  .toast.show { opacity: 1; }
+  #now .text {
+    font: 1.15rem/1.4 Georgia, serif; overflow: hidden; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8;
+  }
+  #now .label { margin-top: 10px; font: 700 0.95rem Georgia, serif; }
+  #where { display: flex; justify-content: space-between; gap: 10px; min-height: 1.4em; margin: 8px 0 10px; }
+  #blankAll { width: 100%; }
+
+  section { margin-top: 28px; }
+  section > * + * { margin-top: 10px; }
+  .item { padding: 12px; border-radius: 6px; background: var(--surface); overflow-wrap: anywhere; }
+  .item h3 { font-size: 1rem; font-weight: 600; }
+  .item p { margin: 4px 0 10px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; min-width: 0; }
+
+  #bar {
+    position: fixed; left: 0; right: 0; bottom: 0; border-top: 1px solid var(--line); background: var(--bg);
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+  #bar div { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 8px; max-width: 560px; margin: 0 auto; }
+  #bar button { min-height: 60px; padding: 0 6px; font-size: 1.05rem; }
+  #toast {
+    position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top)); transform: translateX(-50%);
+    width: max-content; max-width: 90vw; padding: 10px 16px; border-radius: 6px;
+    background: var(--text); color: var(--bg);
+  }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-  <h1>BibleLive Remote</h1>
-  <div class="sub" >Connected to the church PC over Wi-Fi</div>
+<main>
+  <header>
+    <div class="mark" aria-hidden="true">B</div>
+    <h1>BibleLive Remote</h1>
+    <span id="link" class="soft" role="status">Connecting…</span>
+  </header>
 
-  <div class="card">
-    <h2>Displays</h2>
-    <div class="grid" id="slots"></div>
-    <div class="rowline">
-      <button class="danger" style="flex:1" onclick="cmd('blankAll', {value:true})">⬛ Blank all</button>
-      <button style="flex:1" onclick="cmd('blankAll', {value:false})">Restore all</button>
-    </div>
-  </div>
+  <div id="tabs" role="group" aria-label="Active display"></div>
+  <div id="now"></div>
+  <div id="where" class="soft"><span id="same"></span><span id="page"></span></div>
+  <button id="blankAll" class="danger">Blank all displays</button>
 
-  <div class="card">
-    <h2>Suggestions</h2>
-    <div id="sugs"><div class="empty">Nothing detected yet.</div></div>
-  </div>
+  <section>
+    <h2>Scripture heard</h2>
+    <div id="heard"></div>
+  </section>
 
-  <div class="card">
+  <section>
     <h2>Announcement</h2>
-    <input id="annText" placeholder="e.g., Lunch in the hall after service">
-    <div class="rowline">
-      <select id="annSlot" style="flex:0 0 80px">
-        <option value="1">D1</option><option value="2">D2</option><option value="3">D3</option>
-        <option value="4">D4</option><option value="5">D5</option>
+    <input id="text" aria-label="Announcement" placeholder="Lunch is served in the hall" maxlength="300">
+    <div class="row">
+      <select id="on" aria-label="Show on">
+        <option value="0">Active display</option>
+        <option value="1">Display 1</option><option value="2">Display 2</option><option value="3">Display 3</option>
+        <option value="4">Display 4</option><option value="5">Display 5</option>
       </select>
-      <select id="annDur" style="flex:0 0 100px">
-        <option value="10000">10 s</option>
-        <option value="30000" selected>30 s</option>
-        <option value="60000">1 min</option>
+      <select id="for" aria-label="For how long">
+        <option value="10000">10 seconds</option>
+        <option value="30000" selected>30 seconds</option>
+        <option value="60000">1 minute</option>
         <option value="0">Until hidden</option>
       </select>
-      <button class="primary" style="flex:1" onclick="announce()">Show</button>
-      <button onclick="cmd('notify', {slot:+document.getElementById('annSlot').value, text:'', durationMs:0}); toast('Hidden')">Hide</button>
     </div>
-  </div>
+    <div class="row">
+      <button id="show" class="primary">Show</button>
+      <button id="hide">Hide</button>
+    </div>
+  </section>
 
-  <div class="card">
+  <section>
     <h2>Connected phones</h2>
     <div id="phones"></div>
-    <div class="rowline">
-      <button style="flex:1" onclick="confirm('Remove all viewers?') && cmd('removeViewers')">Remove all viewers</button>
-      <button style="flex:1" onclick="signOut()">Sign out</button>
+    <div class="row">
+      <button id="clear">Remove all viewers</button>
+      <button id="leave">Sign out</button>
     </div>
-  </div>
+  </section>
+</main>
 
-  <div class="status">
-    <span><span class="dot off" id="dot"></span><span id="stateTxt">connecting…</span></span>
-    <span class="sub" style="margin:0" id="activeTxt"></span>
+<nav id="bar" aria-label="Active display">
+  <div>
+    <button id="prev">Previous</button>
+    <button id="next" class="primary">Next</button>
+    <button id="blank">Blank</button>
   </div>
-  <div class="toast" id="toast"></div>
+</nav>
+<div id="toast" role="status" hidden></div>
 
 <script>
-async function signOut() {
-  try { await fetch('/logout', { method: 'POST' }); } catch {}
-  location.replace('/');
-}
+const $ = (id) => document.getElementById(id);
+let version = '', state = { slots: [], suggestions: [], phones: [] }, toastTimer;
 
+// Text is only ever set as text, never as HTML: names come from other phones.
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function button(text, cls, act) {
+  const b = el('button', cls, text);
+  b.onclick = act;
+  return b;
+}
 function toast(msg) {
-  const t = document.getElementById('toast');
-  t.textContent = msg; t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 1600);
+  $('toast').textContent = msg;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2200);
 }
 
 async function cmd(action, params = {}) {
@@ -129,93 +171,136 @@ async function cmd(action, params = {}) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...params }),
     });
-    if (res.status === 403) { location.replace('/'); return; } // signed out
+    if (res.status === 403) { location.replace('/'); return false; } // signed out
     const data = await res.json();
-    if (!data.ok) toast(data.error || 'failed');
-    refresh();
-  } catch { markOffline(); }
-}
-
-function announce() {
-  const text = document.getElementById('annText').value.trim();
-  if (!text) { toast('Type an announcement first'); return; }
-  cmd('notify', {
-    slot: +document.getElementById('annSlot').value,
-    text,
-    durationMs: +document.getElementById('annDur').value,
-  });
-  toast('Announcement shown');
-}
-
-function esc(s) {
-  return (s || '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-}
-
-let slots = [], suggestions = [], phones = [];
-async function refresh() {
-  let data;
-  try {
-    const res = await fetch('/state');
-    if (res.status === 403) { location.replace('/'); return; } // signed out
-    data = await res.json();
-    markOnline();
-  } catch { markOffline(); return; }
-  if (!data.ok) return;
-  slots = data.slots; suggestions = data.suggestions; phones = data.phones; render();
-}
-
-function markOnline() {
-  document.getElementById('dot').className = 'dot on';
-  document.getElementById('stateTxt').textContent = 'live';
-}
-function markOffline() {
-  document.getElementById('dot').className = 'dot off';
-  document.getElementById('stateTxt').textContent = 'offline — retrying';
-}
-
-function render() {
-  const g = document.getElementById('slots');
-  g.innerHTML = '';
-  slots.forEach((s) => {
-    const blank = s.blank || s.content.kind === 'blank';
-    const label = blank ? 'blank' : (s.content.label || s.content.title || s.content.kind);
-    const d = document.createElement('button');
-    d.className = 'slot' + (blank ? ' blank' : '') + (s.active ? ' active' : '');
-    d.onclick = () => cmd('setActive', { slot: s.slot });
-    d.innerHTML = `<span class="num">${s.slot}${s.active ? ' ★' : ''}</span>` +
-      `<span class="lbl">${esc(label)}</span>` +
-      `<span class="row"><button onclick="event.stopPropagation();cmd('step',{slot:${s.slot},delta:-1})">◀</button>` +
-      `<button onclick="event.stopPropagation();cmd('step',{slot:${s.slot},delta:1})">▶</button>` +
-      `<button onclick="event.stopPropagation();cmd('blank',{slot:${s.slot},value:${!blank}})">${blank ? '◻' : '⬛'}</button></span>`;
-    g.appendChild(d);
-  });
-  const act = slots.find((s) => s.active);
-  document.getElementById('activeTxt').textContent = act ? `★ Display ${act.slot}` : '';
-
-  document.getElementById('phones').innerHTML = phones.map((p) =>
-    `<div class="sug"><div class="head"><span>${esc(p.name)} <span class="conf">${p.role} · ${p.device}${p.online ? '' : ' · away'}</span></span>` +
-    `<button onclick="cmd('removePhone',{phone:${p.id}})">Remove</button></div></div>`).join('');
-
-  const box = document.getElementById('sugs');
-  if (!suggestions.length) {
-    box.innerHTML = '<div class="empty">Nothing detected yet.</div>';
-  } else {
-    box.innerHTML = '';
-    suggestions.slice(0, 6).forEach((sg) => {
-      const div = document.createElement('div');
-      div.className = 'sug';
-      div.innerHTML = `<div class="head"><span>${esc(sg.label)}</span>` +
-        `<span class="conf">${Math.round(sg.confidence * 100)}%</span></div>` +
-        (sg.preview ? `<div class="prev">“${esc(sg.preview)}”</div>` : '') +
-        `<div class="acts"><button class="primary" onclick="cmd('respond',{id:'${sg.id}',value:true})">SHOW</button>` +
-        `<button onclick="cmd('respond',{id:'${sg.id}',value:false})">IGNORE</button></div>`;
-      box.appendChild(div);
-    });
+    if (!data.ok) toast(data.error || 'That did not work.');
+    return data.ok;
+  } catch {
+    toast('Cannot reach the church PC.');
+    return false;
   }
 }
 
-refresh();
-setInterval(refresh, 1500);
+const isBlank = (s) => s.blank || s.content.kind === 'blank';
+const isEmpty = (s) => s.content.kind === 'blank' && !s.content.title && !s.content.label;
+const active = () => state.slots.find((s) => s.active);
+const name = (s) => isEmpty(s) ? 'Empty' : isBlank(s) ? 'Blank' : s.content.label || s.content.title;
+
+function render() {
+  $('tabs').replaceChildren(...state.slots.map((s) => {
+    const b = button(null, '', () => cmd('setActive', { slot: s.slot }));
+    b.setAttribute('aria-pressed', s.active);
+    b.append(el('b', '', s.slot), el('span', '', name(s)));
+    return b;
+  }));
+
+  const s = active();
+  if (!s) return;
+  const c = s.content;
+  const now = $('now');
+  if (isEmpty(s)) now.replaceChildren(el('p', 'soft', 'Nothing on this display yet'));
+  else if (isBlank(s)) now.replaceChildren(el('p', 'soft', 'Blank. ' + (c.label || c.title) + ' is ready to come back.'));
+  else if (c.kind === 'image' || c.kind === 'video') {
+    now.replaceChildren(el('p', 'soft', c.kind === 'image' ? 'Picture' : 'Video'), el('p', 'label', c.title));
+  } else {
+    const text = el('p', 'text');
+    c.lines.forEach((l, i) => {
+      if (i) text.append(c.kind === 'scripture' ? ' ' : document.createElement('br'));
+      text.append(l);
+    });
+    now.replaceChildren(text, el('p', 'label', c.label));
+  }
+  $('same').textContent = s.follow ? 'Same as display ' + s.follow : '';
+  $('page').textContent = !isEmpty(s) && c.page || '';
+  $('prev').disabled = isBlank(s);
+  $('next').disabled = !c.hasNext;
+  $('blank').disabled = isEmpty(s);
+  $('blank').textContent = s.blank ? 'Bring back' : 'Blank';
+
+  const all = state.slots.every((x) => x.blank);
+  $('blankAll').textContent = all ? 'Restore all displays' : 'Blank all displays';
+  $('blankAll').className = all ? '' : 'danger';
+
+  $('heard').replaceChildren(...(state.suggestions.length ? state.suggestions.slice(0, 6).map((g) => {
+    const box = el('div', 'item'), head = el('div', 'head'), row = el('div', 'row');
+    head.append(el('h3', '', g.label), el('span', 'soft', Math.round(g.confidence * 100) + '% sure'));
+    row.append(
+      button('Show on ' + s.slot, 'primary', () => cmd('respond', { id: g.id, value: true })),
+      button('Ignore', '', () => cmd('respond', { id: g.id, value: false })),
+    );
+    box.append(head, el('p', 'soft', g.preview || ''), row);
+    return box;
+  }) : [el('p', 'soft', 'Verses the PC hears will appear here.')]));
+  for (const b of $('heard').querySelectorAll('.item + .item')) b.style.marginTop = '8px';
+
+  $('phones').replaceChildren(...state.phones.map((p) => {
+    const row = el('div', 'item head'), who = el('div');
+    row.style.marginBottom = '8px';
+    who.append(el('div', '', p.name),
+      el('div', 'soft', [p.role === 'admin' ? 'Admin' : 'Viewer', p.device, p.online ? '' : 'away'].filter(Boolean).join(', ')));
+    row.append(who, button('Remove', '', () => cmd('removePhone', { phone: p.id })));
+    return row;
+  }));
+}
+
+const onActive = (action, params) => { const s = active(); if (s) cmd(action, { slot: s.slot, ...params(s) }); };
+$('prev').onclick = () => onActive('step', () => ({ delta: -1 }));
+$('next').onclick = () => onActive('step', () => ({ delta: 1 }));
+$('blank').onclick = () => onActive('blank', (s) => ({ value: !s.blank }));
+$('blankAll').onclick = () => cmd('blankAll', { value: !state.slots.every((s) => s.blank) });
+
+const target = () => +$('on').value || active()?.slot || 1;
+$('show').onclick = async () => {
+  const text = $('text').value.trim();
+  if (!text) { toast('Type the announcement first.'); $('text').focus(); return; }
+  if (await cmd('notify', { slot: target(), text, durationMs: +$('for').value })) toast('Showing on display ' + target());
+};
+$('hide').onclick = async () => {
+  if (await cmd('notify', { slot: target(), text: '', durationMs: 0 })) toast('Hidden');
+};
+$('clear').onclick = () => { if (confirm('Remove all viewers?')) cmd('removeViewers'); };
+$('leave').onclick = async () => {
+  try { await fetch('/logout', { method: 'POST' }); } catch {}
+  location.replace('/');
+};
+
+// Asks for the state and shows it. The PC holds the next request until
+// something changes, so updates arrive at once without asking all the time.
+let asking, retry;
+async function watch(path, show, online) {
+  clearTimeout(retry);
+  asking?.abort();
+  const mine = asking = new AbortController();
+  // The PC answers a first request at once and later ones within 8 seconds;
+  // longer means the connection is gone.
+  const tooLong = setTimeout(() => mine.abort(), version ? 15000 : 5000);
+  let wait = 0;
+  try {
+    const res = await fetch(path + '?seen=' + version, { signal: mine.signal });
+    if (res.status === 403) { location.replace('/'); return; } // access removed
+    if (res.status === 200) {
+      const data = await res.json();
+      version = res.headers.get('X-Version');
+      show(data);
+    } else if (res.status !== 204) throw new Error(res.status);
+    online(true);
+  } catch {
+    if (asking !== mine) return; // a newer request took over
+    online(false);
+    version = ''; // ask for a full, immediate answer next time
+    wait = 1000;
+  } finally {
+    clearTimeout(tooLong);
+  }
+  if (asking === mine) retry = setTimeout(watch, wait, path, show, online);
+}
+const start = () => watch('/state', (s) => { state = s; render(); }, (on) => {
+  $('link').textContent = on ? 'Connected' : 'Reconnecting…';
+  $('link').className = on ? 'soft' : 'soft lost';
+});
+start();
+// Phones pause pages in the background; catch up the moment it is opened.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) start(); });
 </script>
 </body>
 </html>

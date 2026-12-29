@@ -11,29 +11,34 @@
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center;
-    justify-content: center; padding: 24px; background: #0b1220; color: #e2e8f0;
+    justify-content: center; padding: 24px; background: #131415; color: #eceae6;
     font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   }
   form { width: 100%; max-width: 320px; }
-  h1 { font-size: 1.5rem; margin: 0 0 4px; }
-  p { color: #94a3b8; margin: 0 0 24px; }
-  label { display: block; font-size: 0.9rem; color: #cbd5e1; margin-bottom: 16px; }
+  .mark {
+    display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 18px; border-radius: 12px;
+    background: #f0b347; color: #1d1504; font: 700 1.9rem Georgia, serif;
+  }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
+  p { color: #a9a8a3; margin: 0 0 24px; }
+  label { display: block; font-size: 0.9rem; color: #a9a8a3; margin-bottom: 16px; }
   input {
     display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font-size: 1.1rem;
-    color: #e2e8f0; background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+    color: #eceae6; background: #1c1e20; border: 1px solid #34373a; border-radius: 6px;
   }
   #pin { font-size: 1.6rem; letter-spacing: 0.3em; text-align: center; }
-  input:focus-visible, button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #f0b347; outline-offset: 2px; }
   button {
-    width: 100%; padding: 14px; font-size: 1.05rem; font-weight: 600; color: #fff;
-    background: #1d4ed8; border: 0; border-radius: 8px;
+    width: 100%; padding: 14px; font-size: 1.05rem; font-weight: 600; color: #1d1504;
+    background: #f0b347; border: 0; border-radius: 6px;
   }
   button:disabled { opacity: 0.6; }
-  #error { color: #fca5a5; min-height: 1.4em; margin: 12px 0 0; }
+  #error { color: #ff9d8a; min-height: 1.4em; margin: 12px 0 0; }
 </style>
 </head>
 <body>
   <form id="form">
+    <div class="mark" aria-hidden="true">B</div>
     <h1>BibleLive</h1>
     <p>Enter the PIN you were given.</p>
     <label>PIN

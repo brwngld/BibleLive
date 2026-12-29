@@ -27,6 +27,13 @@ use tauri::{AppHandle, Emitter, Manager};
 const TICK: Duration = Duration::from_millis(80);
 /// Several threads, so one slow phone cannot freeze everybody else.
 const WORKERS: usize = 4;
+/// A phone that has already seen the current state waits this long for a
+/// change before it is told "nothing new" and asks again. Must stay below
+/// access::ONLINE_WINDOW, or waiting phones would look away.
+const HOLD: Duration = Duration::from_secs(8);
+/// How often waiting phones are checked for news: the longest a change takes
+/// to leave this PC.
+const WAKE: Duration = Duration::from_millis(60);
 const MAX_BODY: u64 = 16 * 1024;
 const PORTS: [u16; 6] = [8787, 8788, 8789, 8790, 8791, 8792];
 const COOKIE: &str = "bl_session";
@@ -46,6 +53,19 @@ pub struct CompanionHandle {
     /// Announcement currently over each display, for phones that poll.
     notices: Mutex<HashMap<u8, (NotifyPayload, Instant)>>,
 }
+
+/// A phone's request that is held until there is something new to answer.
+/// Parked requests cost no thread; one thread answers them all.
+struct Parked {
+    request: tiny_http::Request,
+    token: String,
+    role: Role,
+    path: &'static str,
+    seen: String,
+    since: Instant,
+}
+
+type Waiting = Arc<Mutex<Vec<Parked>>>;
 
 #[derive(Clone)]
 struct ServerInfo {
@@ -207,10 +227,16 @@ pub fn start(app: &AppHandle, handle: &CompanionHandle, store: &ContentStore) ->
     handle.access.lock().reset(admin_pin.clone(), viewer_pin.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let server = Arc::new(server);
+    let waiting = Waiting::default();
+    {
+        let (app, stop, waiting) = (app.clone(), stop.clone(), waiting.clone());
+        std::thread::spawn(move || answer_waiting(&app, &stop, &waiting));
+    }
     for _ in 0..WORKERS {
         let (server, app, stop) = (server.clone(), app.clone(), stop.clone());
+        let waiting = waiting.clone();
         std::thread::spawn(move || {
-            serve(&server, &app, &stop);
+            serve(&server, &app, &stop, &waiting);
             drop(server);
             // tiny_http frees the port only when its accept loop wakes up. It
             // tries to wake itself via 0.0.0.0, which Windows refuses, so do
@@ -318,13 +344,102 @@ fn ensure_firewall_rule() -> bool {
     matches!(query(), Ok(out) if rule_exists(&out))
 }
 
-fn serve(server: &tiny_http::Server, app: &AppHandle, stop: &AtomicBool) {
+fn serve(server: &tiny_http::Server, app: &AppHandle, stop: &AtomicBool, waiting: &Waiting) {
     while !stop.load(Ordering::Relaxed) {
         match server.recv_timeout(TICK) {
-            Ok(Some(request)) => handle_request(request, app),
+            Ok(Some(request)) => handle_request(request, app, waiting),
             Ok(None) => {} // timeout tick — re-check stop flag
             Err(e) => eprintln!("[companion] recv error: {e}"),
         }
+    }
+}
+
+/// Changes whenever the text does. Sent along with it, and sent back by the
+/// phone as `?seen=` to ask for whatever comes next.
+fn version_of(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+fn respond_state(request: tiny_http::Request, json: String, version: &str) {
+    let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap();
+    let _ = request.respond(
+        tiny_http::Response::from_data(json.into_bytes())
+            .with_header(header("Content-Type", "application/json"))
+            .with_header(header("Cache-Control", "no-store"))
+            .with_header(header("X-Version", version)),
+    );
+}
+
+/// Answer at once if the phone is behind, otherwise hold the request.
+fn state_or_wait(
+    request: tiny_http::Request,
+    waiting: &Waiting,
+    json: String,
+    path: &'static str,
+    role: Role,
+    token: &str,
+) {
+    let version = version_of(&json);
+    let seen = request.url().split_once("?seen=").map_or("", |(_, v)| v).to_string();
+    if seen != version {
+        return respond_state(request, json, &version);
+    }
+    waiting.lock().push(Parked { request, token: token.into(), role, path, seen, since: Instant::now() });
+}
+
+/// Answers held requests as soon as their page changes, the phone loses its
+/// access, or they have waited long enough.
+fn answer_waiting(app: &AppHandle, stop: &AtomicBool, waiting: &Waiting) {
+    let handle = app.state::<CompanionHandle>();
+    loop {
+        std::thread::sleep(WAKE);
+        // Checked before access is: stopping also signs everyone out, and a
+        // phone told "signed out" would try to load a page that is gone.
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        if waiting.lock().is_empty() {
+            continue;
+        }
+        // The same for every phone, so each is made at most once a round.
+        let mut pages: HashMap<&'static str, (String, String)> = HashMap::new();
+        let mut ready = Vec::new();
+        {
+            let mut held = waiting.lock();
+            let mut i = 0;
+            while i < held.len() {
+                let p = &held[i];
+                let allowed = handle.access.lock().role_of(&p.token) == Some(p.role);
+                let page = pages.entry(p.path).or_insert_with(|| {
+                    let json = if p.path == "/state" { snapshot(app, &handle) } else { viewer_snapshot(app, &handle) };
+                    let version = version_of(&json);
+                    (json, version)
+                });
+                if !allowed || page.1 != p.seen || p.since.elapsed() >= HOLD {
+                    ready.push((held.swap_remove(i), allowed));
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        // Written after the lock is released: a slow phone must not hold up
+        // the ones that are only just asking.
+        for (p, allowed) in ready {
+            let (json, version) = &pages[p.path];
+            if !allowed {
+                respond_json(p.request, 403, err("signed out"));
+            } else if *version != p.seen {
+                respond_state(p.request, json.clone(), version);
+            } else {
+                let _ = p.request.respond(tiny_http::Response::empty(204));
+            }
+        }
+    }
+    for p in waiting.lock().drain(..) {
+        respond_json(p.request, 503, err("phone access was turned off"));
     }
 }
 
@@ -351,7 +466,7 @@ fn read_body(request: &mut tiny_http::Request) -> String {
     body
 }
 
-fn handle_request(mut request: tiny_http::Request, app: &AppHandle) {
+fn handle_request(mut request: tiny_http::Request, app: &AppHandle, waiting: &Waiting) {
     use tiny_http::Method::{Get, Post};
     let method = request.method().clone();
     let path = request.url().split('?').next().unwrap_or("/").to_string();
@@ -402,10 +517,14 @@ fn handle_request(mut request: tiny_http::Request, app: &AppHandle) {
         }
         // Everything below needs a signed-in phone.
         (_, _, None) => respond_json(request, 403, err("signed out")),
-        (Get, "/view", Some(_)) => respond_json(request, 200, viewer_snapshot(app, &handle)),
+        (Get, "/view", Some(role)) => {
+            state_or_wait(request, waiting, viewer_snapshot(app, &handle), "/view", role, token)
+        }
         (Get, "/img/content", Some(_)) => respond_image(request, app, &handle, false),
         (Get, "/img/bg", Some(_)) => respond_image(request, app, &handle, true),
-        (Get, "/state", Some(Role::Admin)) => respond_json(request, 200, snapshot(app, &handle)),
+        (Get, "/state", Some(Role::Admin)) => {
+            state_or_wait(request, waiting, snapshot(app, &handle), "/state", Role::Admin, token)
+        }
         (Post, "/cmd", Some(Role::Admin)) => {
             let reply = run_command(app, &read_body(&mut request));
             respond_json(request, 200, reply);
@@ -430,10 +549,7 @@ fn viewed_content(app: &AppHandle, handle: &CompanionHandle) -> display::SlotCon
 
 /// Changes whenever the picture does, so phones know to reload it.
 fn image_url(kind: &str, path: &str) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    path.hash(&mut h);
-    format!("/img/{kind}?v={:x}", h.finish())
+    format!("/img/{kind}?v={}", version_of(path))
 }
 
 /// The viewer's copy of the screen. File paths on this PC are never sent, and

@@ -1128,6 +1128,7 @@ pub async fn set_slot_auto_advance(
         30 => 30_000,
         other => return Err(format!("unsupported interval: {other}s (use 0/5/10/15/30)")),
     };
+    let slot = mgr.source_of(slot);
     mgr.set_auto_advance(slot, ms);
     let store_c = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -1162,9 +1163,10 @@ pub async fn set_slot_pair(
         None | Some("kjv") | Some("asv") | Some("web") => {}
         Some(other) => return Err(format!("unknown version: {other}")),
     }
-    mgr.set_pair_version(input.slot, input.version.clone());
+    let slot = mgr.source_of(input.slot);
+    mgr.set_pair_version(slot, input.version.clone());
     let store_c = store.inner().clone();
-    let key = format!("display_pair_{}", input.slot);
+    let key = format!("display_pair_{slot}");
     let val = input.version.clone().unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         store_c.set_setting(&key, &val).map_err(|e| e.to_string())
@@ -1172,15 +1174,37 @@ pub async fn set_slot_pair(
     .await
     .map_err(|e| e.to_string())??;
 
-    // Re-resolve against what's on the slot right now, so the operator
-    // sees the change without re-picking the verse.
-    let current = mgr.current_scripture(input.slot);
-    mgr.set_pair(input.slot, None);
-    if let Some((item_id, verse_key)) = current {
-        attach_pair(store.inner(), mgr.inner(), input.slot, &item_id, &[verse_key]).await;
-    }
-    display::emit_slot(&app, input.slot, mgr.inner());
+    refresh_pair(store.inner(), mgr.inner(), slot).await;
+    display::emit_slot(&app, slot, mgr.inner());
     Ok(())
+}
+
+/// Re-resolve the second version against what is on the slot right now, so
+/// the operator sees a change without re-picking the verse.
+async fn refresh_pair(store: &ContentStore, mgr: &DisplayManager, slot: u8) {
+    let current = mgr.current_scripture(slot);
+    mgr.set_pair(slot, None);
+    if let Some((item_id, verse_key)) = current {
+        attach_pair(store, mgr, slot, &item_id, &[verse_key]).await;
+    }
+}
+
+/// "Same as display N": the slot shows whatever `leader` shows, in its own
+/// look. None gives it its own content again.
+#[tauri::command]
+pub async fn set_slot_follow(
+    app: tauri::AppHandle,
+    mgr: State<'_, DisplayManager>,
+    store: State<'_, ContentStore>,
+    slot: u8,
+    leader: Option<u8>,
+) -> Result<(), String> {
+    mgr.set_follow(slot, leader)?;
+    if leader.is_none() {
+        refresh_pair(store.inner(), mgr.inner(), slot).await;
+    }
+    display::emit_all_slots(&app, mgr.inner());
+    mgr.save_follows(store.inner())
 }
 
 #[derive(serde::Deserialize)]
@@ -1565,7 +1589,7 @@ pub fn apply_display_profile(
 ) -> Result<(), String> {
     mgr.apply_profile(&store, &name)?;
     display::emit_all_slots(&app, &mgr);
-    Ok(())
+    mgr.save_follows(&store)
 }
 
 #[tauri::command]

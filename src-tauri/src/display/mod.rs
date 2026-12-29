@@ -180,6 +180,7 @@ impl SectionedContent {
     }
 }
 
+#[derive(Clone)]
 enum SlotContent {
     Sections(SectionedContent),
     Media {
@@ -232,6 +233,8 @@ pub struct SlotView {
     pub window_open: bool,
     pub degraded: bool,
     pub active: bool,
+    /// The display this one copies, if any ("Same as display N").
+    pub follow: Option<u8>,
     /// Configured second Bible version for this slot: None | "kjv" | "asv".
     pub pair_version: Option<String>,
     /// Auto-advance interval in ms (0 = off).
@@ -241,6 +244,9 @@ pub struct SlotView {
 
 struct SlotState {
     monitor: Option<String>,
+    /// Shows whatever this slot shows, in its own look and on its own
+    /// monitor. Never points at a slot that is itself following.
+    follow: Option<u8>,
     mode: DisplayMode,
     blank: bool,
     degraded: bool,
@@ -258,6 +264,7 @@ impl Default for SlotState {
     fn default() -> Self {
         Self {
             monitor: None,
+            follow: None,
             mode: DisplayMode::Manual,
             blank: false,
             degraded: false,
@@ -284,6 +291,36 @@ impl Default for DisplayManager {
             )),
             active: Arc::new(std::sync::atomic::AtomicU8::new(1)),
         }
+    }
+}
+
+/// Index of the slot whose content `slot` shows: its own, or the one it
+/// follows. Everything except look and monitor is read and written there, so
+/// a change made to either display always reaches both.
+fn source_index(slots: &[SlotState], slot: u8) -> usize {
+    let own = (slot as usize).clamp(1, SLOT_COUNT) - 1;
+    slots[own].follow.map_or(own, |leader| (leader - 1) as usize)
+}
+
+fn view_of(slots: &[SlotState], slot: u8, active: u8, window_open: bool) -> SlotView {
+    let own = &slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+    let source = &slots[source_index(slots, slot)];
+    let mut content = content_event(slot, source);
+    content.style = own.style.clone();
+    SlotView {
+        slot,
+        monitor: own.monitor.clone(),
+        mode: source.mode,
+        blank: source.blank,
+        window_open,
+        degraded: own.degraded,
+        active: slot == active,
+        follow: own.follow,
+        pair_version: source.pair_version.clone(),
+        // Only the display being followed runs the timer, or two open
+        // outputs would each step the passage.
+        auto_advance_ms: if own.follow.is_some() { 0 } else { source.auto_advance_ms },
+        content,
     }
 }
 
@@ -447,22 +484,84 @@ impl DisplayManager {
     pub fn slots(&self) -> Vec<SlotView> {
         let active = self.active_display();
         let slots = self.slots.lock();
-        slots
-            .iter()
-            .enumerate()
-            .map(|(i, s)| SlotView {
-                slot: (i + 1) as u8,
-                monitor: s.monitor.clone(),
-                mode: s.mode,
-                blank: s.blank,
-                window_open: false, // filled in by the command layer (needs AppHandle)
-                degraded: s.degraded,
-                active: (i + 1) as u8 == active,
-                pair_version: s.pair_version.clone(),
-                auto_advance_ms: s.auto_advance_ms,
-                content: content_event((i + 1) as u8, s),
-            })
+        // window_open is filled in by the command layer (needs AppHandle).
+        (1..=SLOT_COUNT as u8)
+            .map(|slot| view_of(&slots, slot, active, false))
             .collect()
+    }
+
+    // ---- "Same as display N" -----------------------------------------------
+
+    /// The slot that holds what `slot` shows.
+    pub fn source_of(&self, slot: u8) -> u8 {
+        (source_index(&self.slots.lock(), slot) + 1) as u8
+    }
+
+    /// Every slot showing the same thing as `slot`, itself included.
+    pub fn sharing_with(&self, slot: u8) -> Vec<u8> {
+        let slots = self.slots.lock();
+        let source = source_index(&slots, slot);
+        (1..=SLOT_COUNT as u8)
+            .filter(|s| source_index(&slots, *s) == source)
+            .collect()
+    }
+
+    /// Make `slot` show whatever `leader` shows; None gives it its own
+    /// content again, starting from what is on it now.
+    pub fn set_follow(&self, slot: u8, leader: Option<u8>) -> Result<(), String> {
+        Self::follow_locked(&mut self.slots.lock(), slot, leader)
+    }
+
+    fn follow_locked(slots: &mut [SlotState], slot: u8, leader: Option<u8>) -> Result<(), String> {
+        let valid = 1..=SLOT_COUNT as u8;
+        if !valid.contains(&slot) || leader.is_some_and(|l| !valid.contains(&l)) {
+            return Err("slot must be 1-5".into());
+        }
+        let own = (slot - 1) as usize;
+        let Some(leader) = leader else {
+            let source = source_index(slots, slot);
+            if source != own {
+                slots[own].content = slots[source].content.clone();
+                slots[own].blank = slots[source].blank;
+                slots[own].pair = None; // the command layer re-attaches it
+                slots[own].follow = None;
+            }
+            return Ok(());
+        };
+        let source = source_index(slots, leader);
+        if source == own {
+            return Err(format!("display {leader} already shows the same as display {slot}"));
+        }
+        // Displays that were following this one move along with it.
+        for s in slots.iter_mut().filter(|s| s.follow == Some(slot)) {
+            s.follow = Some((source + 1) as u8);
+        }
+        slots[own].follow = Some((source + 1) as u8);
+        Ok(())
+    }
+
+    pub fn load_follows(&self, store: &ContentStore) {
+        for slot in 1..=SLOT_COUNT as u8 {
+            if let Ok(Some(raw)) = store.get_setting(&format!("display_follow_{slot}")) {
+                if let Ok(leader) = raw.parse::<u8>() {
+                    let _ = self.set_follow(slot, Some(leader));
+                }
+            }
+        }
+    }
+
+    /// Save all of them: setting one can move others along.
+    pub fn save_follows(&self, store: &ContentStore) -> Result<(), String> {
+        let follows: Vec<_> = self.slots.lock().iter().map(|s| s.follow).collect();
+        for (i, f) in follows.iter().enumerate() {
+            store
+                .set_setting(
+                    &format!("display_follow_{}", i + 1),
+                    &f.map(|n| n.to_string()).unwrap_or_default(),
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn set_monitor(&self, slot: u8, monitor: Option<String>) {
@@ -472,17 +571,20 @@ impl DisplayManager {
 
     pub fn set_mode(&self, slot: u8, mode: DisplayMode) {
         let mut slots = self.slots.lock();
-        slots[(slot as usize).clamp(1, SLOT_COUNT) - 1].mode = mode;
+        let source = source_index(&slots, slot);
+        slots[source].mode = mode;
     }
 
     pub fn set_blank(&self, slot: u8, blank: bool) {
         let mut slots = self.slots.lock();
-        slots[(slot as usize).clamp(1, SLOT_COUNT) - 1].blank = blank;
+        let source = source_index(&slots, slot);
+        slots[source].blank = blank;
     }
 
     pub fn set_sections(&self, slot: u8, content: SectionedContent) {
         let mut slots = self.slots.lock();
-        let st = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
         st.content = Some(SlotContent::Sections(content));
         st.pair = None; // stale pairing — the projection path re-attaches
         st.blank = false;
@@ -492,18 +594,20 @@ impl DisplayManager {
 
     /// The configured second translation for this slot: None | "kjv" | "asv".
     pub fn pair_version_of(&self, slot: u8) -> Option<String> {
-        self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1]
-            .pair_version
-            .clone()
+        let slots = self.slots.lock();
+        slots[source_index(&slots, slot)].pair_version.clone()
     }
 
     /// Auto-advance interval (ms) for a slot (0 = off).
     pub fn auto_advance_of(&self, slot: u8) -> u64 {
-        self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1].auto_advance_ms
+        let slots = self.slots.lock();
+        slots[source_index(&slots, slot)].auto_advance_ms
     }
 
     pub fn set_auto_advance(&self, slot: u8, ms: u64) {
-        self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1].auto_advance_ms = ms;
+        let mut slots = self.slots.lock();
+        let source = source_index(&slots, slot);
+        slots[source].auto_advance_ms = ms;
     }
 
     /// Load persisted auto-advance settings at startup (missing keys = off).
@@ -519,7 +623,9 @@ impl DisplayManager {
 
     pub fn set_pair_version(&self, slot: u8, version: Option<String>) {
         let v = version.filter(|v| v == "kjv" || v == "asv" || v == "web");
-        self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1].pair_version = v;
+        let mut slots = self.slots.lock();
+        let source = source_index(&slots, slot);
+        slots[source].pair_version = v;
     }
 
     /// Load persisted pair settings at startup (missing keys keep Off).
@@ -535,7 +641,8 @@ impl DisplayManager {
     /// current verse. None removes the second column.
     pub fn set_pair(&self, slot: u8, pair: Option<SectionedContent>) {
         let mut slots = self.slots.lock();
-        let st = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
         st.pair = pair;
         Self::sync_pair_locked(st);
     }
@@ -556,7 +663,7 @@ impl DisplayManager {
     /// re-resolve a pairing when the operator toggles it mid-show.
     pub fn current_scripture(&self, slot: u8) -> Option<(String, String)> {
         let slots = self.slots.lock();
-        match &slots[(slot as usize).clamp(1, SLOT_COUNT) - 1].content {
+        match &slots[source_index(&slots, slot)].content {
             Some(SlotContent::Sections(c)) if c.kind == RenderKind::Scripture => {
                 c.current_key().map(|k| (c.item_id.clone(), k.to_string()))
             }
@@ -566,9 +673,8 @@ impl DisplayManager {
 
     /// Snapshot the paired column so an automatic show can restore it.
     pub fn pair_snapshot(&self, slot: u8) -> Option<SectionedContent> {
-        self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1]
-            .pair
-            .clone()
+        let slots = self.slots.lock();
+        slots[source_index(&slots, slot)].pair.clone()
     }
 
     /// Restore a full slot (primary + pair) — the undo path.
@@ -579,7 +685,8 @@ impl DisplayManager {
         pair: Option<SectionedContent>,
     ) {
         let mut slots = self.slots.lock();
-        let st = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
         st.content = Some(SlotContent::Sections(primary));
         st.pair = pair;
         st.blank = false;
@@ -589,12 +696,9 @@ impl DisplayManager {
     /// First slot set to AUTO (1-based), if any — the default target
     /// Automatic-mode voice suggestions project themselves onto.
     pub fn find_auto_slot(&self) -> Option<u8> {
-        self.slots
-            .lock()
-            .iter()
-            .enumerate()
-            .find(|(_, s)| s.mode == DisplayMode::Auto)
-            .map(|(i, _)| (i + 1) as u8)
+        let slots = self.slots.lock();
+        (1..=SLOT_COUNT as u8)
+            .find(|s| slots[source_index(&slots, *s)].mode == DisplayMode::Auto)
     }
 
     /// Resolve where Automatic-mode suggestions project. `"auto"` (the
@@ -608,7 +712,8 @@ impl DisplayManager {
         }
         let n: u8 = t.parse().ok()?;
         if (1..=SLOT_COUNT as u8).contains(&n) {
-            let mode = self.slots.lock()[(n - 1) as usize].mode;
+            let slots = self.slots.lock();
+            let mode = slots[source_index(&slots, n)].mode;
             (mode != DisplayMode::Lock).then_some(n)
         } else {
             None
@@ -618,7 +723,8 @@ impl DisplayManager {
     /// Snapshot a slot's current text content so an automatic show can be
     /// undone by restoring what was there before.
     pub fn content_snapshot(&self, slot: u8) -> Option<SectionedContent> {
-        match &self.slots.lock()[(slot as usize).clamp(1, SLOT_COUNT) - 1].content {
+        let slots = self.slots.lock();
+        match &slots[source_index(&slots, slot)].content {
             Some(SlotContent::Sections(c)) => Some(c.clone()),
             _ => None,
         }
@@ -626,7 +732,8 @@ impl DisplayManager {
 
     pub fn set_media(&self, slot: u8, title: String, image_path: Option<String>, video_path: Option<String>) {
         let mut slots = self.slots.lock();
-        let st = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
         st.content = Some(SlotContent::Media {
             title,
             image_path,
@@ -647,7 +754,8 @@ impl DisplayManager {
     /// verse-for-verse. Returns true if moved.
     pub fn step(&self, slot: u8, delta: i32) -> bool {
         let mut slots = self.slots.lock();
-        let st = &mut slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
         if st.blank {
             st.blank = false; // next from blank returns to content
             return true;
@@ -692,7 +800,8 @@ impl DisplayManager {
 
     pub fn clear_content(&self, slot: u8) {
         let mut slots = self.slots.lock();
-        slots[(slot as usize).clamp(1, SLOT_COUNT) - 1].content = None;
+        let source = source_index(&slots, slot);
+        slots[source].content = None;
     }
 
     // ---- Profiles ----------------------------------------------------------
@@ -709,6 +818,7 @@ impl DisplayManager {
                     monitor: s.monitor.clone(),
                     mode: s.mode,
                     style: s.style.clone(),
+                    follow: s.follow,
                 })
                 .collect(),
         });
@@ -724,10 +834,19 @@ impl DisplayManager {
             .find(|p| p.name == name)
             .ok_or_else(|| format!("profile not found: {name}"))?;
         let mut slots = self.slots.lock();
+        let mut follows = Vec::new();
         for (i, ps) in p.slots.into_iter().enumerate().take(SLOT_COUNT) {
             slots[i].monitor = ps.monitor;
             slots[i].mode = ps.mode;
             slots[i].style = ps.style;
+            follows.push(ps.follow);
+        }
+        // Release every link first, so the saved ones cannot clash with them.
+        for i in 0..follows.len() {
+            let _ = Self::follow_locked(&mut slots, (i + 1) as u8, None);
+        }
+        for (i, leader) in follows.into_iter().enumerate().filter(|(_, l)| l.is_some()) {
+            let _ = Self::follow_locked(&mut slots, (i + 1) as u8, leader);
         }
         Ok(())
     }
@@ -740,6 +859,8 @@ pub struct ProfileSlot {
     pub mode: DisplayMode,
     #[serde(default)]
     pub style: SlotStyle,
+    #[serde(default)]
+    pub follow: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1030,6 +1151,77 @@ mod tests {
         assert_eq!(ev.label, "Slide 2", "Next jumps straight to the next slide");
     }
 
+    #[test]
+    fn following_shares_content_but_not_look() {
+        let mgr = DisplayManager::new();
+        let keys = ["john.3.16", "john.3.17", "john.3.18"];
+        mgr.set_sections(1, scripture("bible-kjv-john", "John (KJV)", &keys, 0));
+        mgr.set_auto_advance(1, 5_000);
+        let mut style = SlotStyle::default();
+        style.text_color = "#ffd98e".into();
+        mgr.set_style(2, style);
+        mgr.set_follow(2, Some(1)).unwrap();
+        let label = |n: usize| mgr.slots()[n - 1].content.label.clone();
+
+        assert_eq!(label(2), label(1));
+        assert_eq!(mgr.slots()[1].content.style.text_color, "#ffd98e", "keeps its own look");
+        assert_ne!(mgr.slots()[0].content.style.text_color, "#ffd98e");
+        assert_eq!(mgr.slots()[1].auto_advance_ms, 0, "one timer, not two");
+        assert_eq!(mgr.sharing_with(1), vec![1, 2]);
+
+        // Steps, blanking and new content work from either side.
+        let first = label(1);
+        mgr.step(2, 1);
+        assert_ne!(label(1), first);
+        assert_eq!(label(2), label(1));
+        mgr.set_blank(1, true);
+        assert!(mgr.slots()[1].blank && mgr.slots()[1].content.blank);
+        mgr.set_blank(2, false);
+        assert!(!mgr.slots()[0].blank);
+
+        // A lock on the leader protects both from automatic changes.
+        mgr.set_mode(1, DisplayMode::Lock);
+        assert_eq!(mgr.auto_target_slot("2"), None);
+
+        // Letting go keeps the picture, then the two are independent.
+        let shown = label(1);
+        mgr.set_follow(2, None).unwrap();
+        assert_eq!(label(2), shown);
+        mgr.step(1, 1);
+        assert_eq!(label(2), shown);
+    }
+
+    #[test]
+    fn follow_never_chains_or_loops() {
+        let mgr = DisplayManager::new();
+        assert!(mgr.set_follow(1, Some(1)).is_err());
+        assert!(mgr.set_follow(1, Some(9)).is_err());
+        mgr.set_follow(2, Some(1)).unwrap();
+        assert!(mgr.set_follow(1, Some(2)).is_err(), "would be a loop");
+        mgr.set_follow(3, Some(2)).unwrap();
+        assert_eq!(mgr.slots()[2].follow, Some(1), "goes to the source");
+        mgr.set_follow(1, Some(4)).unwrap();
+        assert_eq!(mgr.sharing_with(4), vec![1, 2, 3, 4], "followers move along");
+    }
+
+    #[test]
+    fn follow_is_saved_and_part_of_layouts() {
+        let store = test_store("follow");
+        let mgr = DisplayManager::new();
+        mgr.set_follow(1, Some(3)).unwrap();
+        mgr.save_follows(&store).unwrap();
+        mgr.save_profile(&store, "Two screens").unwrap();
+        let next = DisplayManager::new();
+        next.load_follows(&store);
+        assert_eq!(next.slots()[0].follow, Some(3));
+        // The opposite link must not get in the way of the layout.
+        let other = DisplayManager::new();
+        other.set_follow(3, Some(1)).unwrap();
+        other.apply_profile(&store, "Two screens").unwrap();
+        assert_eq!(other.slots()[0].follow, Some(3));
+        assert_eq!(other.slots()[2].follow, None);
+    }
+
     /// Auto-advance plumbing: has_next marks the last section (and blank/
     /// media), and the interval persists per slot.
     #[test]
@@ -1238,25 +1430,14 @@ pub fn output_is_open(app: &AppHandle, slot: u8) -> bool {
         .is_some_and(|w| w.is_visible().unwrap_or(false))
 }
 
-/// Emit a slot's current content to output windows and the operator UI.
+/// Emit what a slot shows to output windows and the operator UI, along with
+/// every other slot showing the same thing.
 pub fn emit_slot(app: &AppHandle, slot: u8, mgr: &DisplayManager) {
-    let view = {
-        let slots = mgr.slots.lock();
-        let s = &slots[(slot as usize).clamp(1, SLOT_COUNT) - 1];
-        SlotView {
-            slot,
-            monitor: s.monitor.clone(),
-            mode: s.mode,
-            blank: s.blank,
-            window_open: output_is_open(app, slot),
-            degraded: s.degraded,
-            active: slot == mgr.active_display(),
-            pair_version: s.pair_version.clone(),
-            auto_advance_ms: s.auto_advance_ms,
-            content: content_event(slot, s),
-        }
-    };
-    let _ = app.emit("display-update", &view);
+    for slot in mgr.sharing_with(slot) {
+        let open = output_is_open(app, slot);
+        let view = view_of(&mgr.slots.lock(), slot, mgr.active_display(), open);
+        let _ = app.emit("display-update", &view);
+    }
 }
 
 pub fn emit_all_slots(app: &AppHandle, mgr: &DisplayManager) {

@@ -30,6 +30,8 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const noticeTimer = useRef<number | undefined>(undefined);
   // Per-display auto-advance interval (ms, 0 = off), from the slot view.
   const [autoAdvanceMs, setAutoAdvanceMs] = useState(0);
+  // A display copying another stays silent, so a video is heard once.
+  const [copying, setCopying] = useState(false);
   const prevActive = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
   const scriptureRef = useRef<HTMLDivElement>(null);
@@ -43,6 +45,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
       setOpen(v.windowOpen);
       setView(v.content);
       setAutoAdvanceMs(v.autoAdvanceMs ?? 0);
+      setCopying(v.follow !== null);
       if (v.active && !prevActive.current) {
         setToast(`Display ${slot} is active — Ctrl+Alt+←/→ step it`);
         window.clearTimeout(toastTimer.current);
@@ -56,6 +59,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         setOpen(mine.windowOpen);
         setView(mine.content);
         setAutoAdvanceMs(mine.autoAdvanceMs ?? 0);
+        setCopying(mine.follow !== null);
         prevActive.current = mine.active;
       }
     }).catch(console.error);
@@ -339,6 +343,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
           className="output-media"
           src={convertFileSrc(view.videoPath)}
           autoPlay
+          muted={copying}
           controls
         />
       )}
