@@ -10,6 +10,7 @@ use std::path::Path;
 type WhisperCtx = *mut c_void;
 
 extern "C" {
+    fn bl_cpu_supported() -> c_int;
     fn bl_init(model_path: *const c_char) -> WhisperCtx;
     fn bl_install_crash_handler();
     fn bl_run(
@@ -44,6 +45,11 @@ unsafe impl Sync for SttEngine {}
 
 impl SttEngine {
     pub fn load(model_path: &Path) -> Result<Self, String> {
+        if unsafe { bl_cpu_supported() } == 0 {
+            return Err("This PC's processor is too old for speech recognition. \
+                Everything else in BibleLive still works."
+                .into());
+        }
         let cpath = CString::new(
             model_path
                 .to_str()
@@ -74,9 +80,13 @@ impl SttEngine {
         // pointer out and dropping the guard early serializes nothing.
         let guard = self.ctx.lock();
         let ctx = *guard;
+        // Half the processor. Whisper's threads wait for each other at every
+        // step, so taking every core stalls as soon as another program (a
+        // video, a display) needs one: a sentence took a minute on a busy
+        // 4-core PC with 4 threads, and 3.5 s with 2.
         let threads = std::thread::available_parallelism()
-            .map(|n| n.get() as c_int)
-            .unwrap_or(4);
+            .map(|n| (n.get() / 2).clamp(2, 8) as c_int)
+            .unwrap_or(2);
         let prompt = CString::new(BIBLE_PROMPT).unwrap_or_default();
         let n = unsafe {
             bl_run(ctx, samples.as_ptr(), samples.len() as c_int, threads, prompt.as_ptr())

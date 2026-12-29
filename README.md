@@ -48,17 +48,17 @@ ship inside the installer** and are copied there automatically on first run;
 Tiny is the default. Small and Medium can be downloaded from the links in
 **Settings → Sound and speech** and placed in that models folder.
 
-| Model | File / size | Speed¹ (per 5 s of speech) | Accuracy expectation | Real-time needs |
+| Model | File / size | Speed¹ (per sentence) | Accuracy expectation | Real-time needs |
 |---|---|---|---|---|
-| **Tiny** (bundled, default) | `ggml-tiny.en.bin` · 78 MB | **~2.6 s** | Often garbles Scripture ("God said" → "got saved") | Any 2+ core x64 CPU |
-| Base (bundled) | `ggml-base.en.bin` · 148 MB | **~5.3 s** | Good — close to word-perfect at normal speaking distance | 4+ physical cores (AVX2) to feel instant |
+| **Tiny** (bundled, default) | `ggml-tiny.en.bin` · 78 MB | **~0.9 s** | Good on clear speech; may slip on unusual names | Any 4-core PC from 2012 on |
+| Base (bundled) | `ggml-base.en.bin` · 148 MB | **~1.7 s** | Better on names and harder audio | 4+ cores |
 | Small (optional download) | `ggml-small.en.bin` · 466 MB | ~18 s (est.) | Noticeably better than Base | 6–8 modern cores |
 | Medium (optional download) | `ggml-medium.en.bin` · 1.5 GB | ~55 s (est.) | Very good | 8+ fast cores / workstation |
 | Large-v3 | `ggml-large-v3.bin` · 3.1 GB | ~110 s (est.) | Best available | GPU only |
 | Large-v3-Turbo | `ggml-large-v3-turbo.bin` · 1.6 GB | ~3–4× faster than Large (est.) | Near-Large quality | GPU recommended |
 
-¹ Measured on this project's dev machine (2-core/4-thread i7-4610M, CPU-only).
-Speed scales roughly with model size × CPU cores; larger entries are
+¹ Tiny and Base: measured on a 4-core i5-3550 (2012) with computer-spoken
+clips, not a real room. The app uses half the processor's cores. Speed scales roughly with model size × CPU cores; larger entries are
 estimates from parameter counts. The current build is CPU-only — GPU
 (Vulkan) acceleration can be added later for large models.
 

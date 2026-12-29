@@ -38,6 +38,8 @@ mod display;
 mod intelligence;
 mod session;
 mod stt;
+#[cfg(test)]
+mod voice_check;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

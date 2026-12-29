@@ -87,8 +87,9 @@ fn build_whisper(whisper_dir: &Path, build_dir: &Path) {
         .filter(|p| Path::new(p).exists())
         .unwrap_or_else(|| "cmake".to_string());
 
-    let configured = build_dir.join("CMakeCache.txt").exists();
-    if !configured {
+    // Always configure: an existing cache would keep options from an older
+    // version of this list. It is quick when nothing changed.
+    {
         let status = Command::new(&cmake)
             .arg("-S")
             .arg(whisper_dir)
@@ -102,14 +103,26 @@ fn build_whisper(whisper_dir: &Path, build_dir: &Path) {
                 "-DGGML_BUILD_EXAMPLES=OFF",
                 "-DGGML_BUILD_TESTS=OFF",
                 "-DGGML_OPENMP=OFF",
+                // A fixed instruction set, not "whatever this PC has": the
+                // installer must run on other PCs. AVX + F16C covers Intel
+                // from 2012 and AMD from 2012 on; the shim checks for it.
+                "-DGGML_NATIVE=OFF",
+                "-DGGML_AVX=ON",
+                "-DGGML_AVX2=OFF",
+                "-DGGML_FMA=OFF",
+                "-DGGML_BMI2=OFF",
+                "-DGGML_AVX512=OFF",
                 // Static CRT: keeps whisper/ggml from importing newer
                 // MSVCP140 exports than the host machine's runtime provides.
                 // Set both the modern variable AND explicit flags — whisper's
                 // cmake_minimum_required predates CMP0091, so the variable
                 // alone is ignored and /MD stays baked into the flags.
                 "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded",
-                "-DCMAKE_C_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG",
-                "-DCMAKE_CXX_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG",
+                // __F16C__: MSVC only defines it along with AVX2. Without it
+                // ggml converts every half-precision model weight through a
+                // table, which made recognition about 8 times slower.
+                "-DCMAKE_C_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG /D__F16C__",
+                "-DCMAKE_CXX_FLAGS_RELEASE=/MT /O2 /Ob2 /DNDEBUG /D__F16C__",
                 "-DCMAKE_BUILD_TYPE=Release",
             ])
             .status()

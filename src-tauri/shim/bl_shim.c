@@ -3,6 +3,16 @@
    static whisper/ggml libs produced by CMake (see build.rs). */
 
 #include "whisper.h"
+#include <intrin.h>
+
+/* The speech engine is built for AVX + F16C (see build.rs). Running it on a
+   processor without them would crash the app, so callers ask first. */
+int bl_cpu_supported(void) {
+    int r[4];
+    __cpuid(r, 1);
+    int osxsave = (r[2] >> 27) & 1, avx = (r[2] >> 28) & 1, f16c = (r[2] >> 29) & 1;
+    return osxsave && avx && f16c && (_xgetbv(0) & 6) == 6;
+}
 
 void *bl_init(const char *model_path) {
     struct whisper_context_params cparams = whisper_context_default_params();
@@ -24,6 +34,11 @@ int bl_run(void *ctx, const float *samples, int n_samples, int n_threads,
     p.print_timestamps = false;
     p.suppress_blank = true;
     p.language = "en";
+    /* Whisper always encodes 30 s, mostly silence for one spoken sentence.
+       Encode the audio we have plus 5 s to spare (50 positions a second):
+       about twice as fast, with the same text in the voice check. */
+    int audio_ctx = n_samples / 320 + 256;
+    p.audio_ctx = audio_ctx < 512 ? 512 : audio_ctx > 1500 ? 1500 : audio_ctx;
     if (initial_prompt) {
         p.initial_prompt = initial_prompt;
     }

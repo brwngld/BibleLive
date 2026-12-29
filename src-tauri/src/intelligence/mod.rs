@@ -40,14 +40,14 @@ const BOOKS: &[(&str, &[&str])] = &[
     ("Proverbs", &["proverbs", "prov", "prv", "pr"]),
     ("Ecclesiastes", &["ecclesiastes", "eccl", "ecc"]),
     ("Song of Solomon", &["song of solomon", "song of songs", "song", "sos", "canticles"]),
-    ("Isaiah", &["isaiah", "isa", "is"]),
+    ("Isaiah", &["isaiah", "isa"]),
     ("Jeremiah", &["jeremiah", "jer", "jr"]),
     ("Lamentations", &["lamentations", "lam", "lm"]),
     ("Ezekiel", &["ezekiel", "ezek", "ezk", "eze"]),
     ("Daniel", &["daniel", "dan", "dn", "dl"]),
     ("Hosea", &["hosea", "hos", "ho"]),
     ("Joel", &["joel", "jl"]),
-    ("Amos", &["amos", "am"]),
+    ("Amos", &["amos"]),
     ("Obadiah", &["obadiah", "obad", "ob"]),
     ("Jonah", &["jonah", "jnh", "jon"]),
     ("Micah", &["micah", "mic", "mi"]),
@@ -107,6 +107,71 @@ fn book_regex_alternation() -> &'static String {
             .collect::<Vec<_>>()
             .join("|")
     })
+}
+
+/// Names someone would say in full. The looser spoken forms accept only these:
+/// "song 5 verse 2" is a hymn, not the Song of Solomon.
+fn spoken_book_alternation() -> &'static String {
+    static ALT: OnceLock<String> = OnceLock::new();
+    ALT.get_or_init(|| {
+        let mut names: Vec<&str> = BOOKS
+            .iter()
+            .flat_map(|(_, aliases)| aliases.iter().copied())
+            .filter(|a| a.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ').len() >= 4)
+            .filter(|a| *a != "song")
+            .chain(["job"])
+            .collect();
+        names.sort_by_key(|b| std::cmp::Reverse(b.len()));
+        names.iter().map(|n| n.replace(' ', "\\s+")).collect::<Vec<_>>().join("|")
+    })
+}
+
+/// Letters to add, drop or change to turn one word into the other.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut diag = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let next = (diag + usize::from(ca != *cb)).min(row[j] + 1).min(row[j + 1] + 1);
+            diag = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[b.len()]
+}
+
+/// Correct near-miss book names ("Habakuk", "Philippines", "Revelations"),
+/// but only where a chapter follows, and only for long, distinctive names.
+fn fix_book_spelling(norm: &str) -> String {
+    static WORDS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    let names = WORDS.get_or_init(|| {
+        BOOKS
+            .iter()
+            .flat_map(|(_, aliases)| aliases[0].split(' '))
+            .filter(|w| w.len() >= 7 && *w != "numbers")
+            .collect()
+    });
+    let words: Vec<&str> = norm.split(' ').collect();
+    let fixed: Vec<&str> = words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let numbered = words.get(i + 1).is_some_and(|n| {
+                n.starts_with("chapter") || n.starts_with(|c: char| c.is_ascii_digit())
+            });
+            if !numbered || w.len() < 6 {
+                return *w;
+            }
+            names
+                .iter()
+                .map(|n| (edit_distance(w, n), *n))
+                .filter(|(d, n)| *d <= if n.len() >= 9 { 2 } else { 1 })
+                .min()
+                .map_or(*w, |(_, n)| n)
+        })
+        .collect();
+    fixed.join(" ")
 }
 
 /// Normalize spoken/written text for reference parsing: lowercase, drop most
@@ -229,22 +294,72 @@ impl Reference {
     }
 }
 
-/// Detect direct Bible references in (already normalized) text.
-pub fn parse_references(text: &str) -> Vec<Reference> {
-    let norm = normalize_text(text);
-    let alt = book_regex_alternation();
-    let n = num_group();
+struct Patterns {
+    decimal: Regex,
+    verse: Regex,
+    chapter: Regex,
+    spoken_verse: Regex,
+    loose_pair: Regex,
+    joined: Regex,
+    bare_chapter: Regex,
+}
 
-    // 1. "John 3:16", "John 3:16-17"
-    let re_verse = Regex::new(&format!(
-        r"(?i)\b({alt})\s+({n})\s*:\s*({n})(?:\s*-\s*({n}))?\b"
-    ))
-    .unwrap();
-    // 2. "John chapter 3 verse 16" / "John chapter 3"
-    let re_chapter = Regex::new(&format!(
-        r"(?i)\b({alt})\s+chapters?\s+({n})(?:\s+verses?\s+({n})(?:\s*(?:to|through|-)\s*({n}))?)?\b"
-    ))
-    .unwrap();
+fn patterns() -> &'static Patterns {
+    static P: OnceLock<Patterns> = OnceLock::new();
+    P.get_or_init(|| {
+        let alt = book_regex_alternation();
+        let said = spoken_book_alternation();
+        let n = num_group();
+        let re = |s: String| Regex::new(&s).unwrap();
+        Patterns {
+            // "John 3.16" is how speech recognition often writes 3:16.
+            decimal: re(r"(\d)\.(\d)".into()),
+            // 1. "John 3:16", "John 3:16-17"
+            verse: re(format!(r"(?i)\b({alt})\s+({n})\s*:\s*({n})(?:\s*-\s*({n}))?\b")),
+            // 2. "John chapter 3 verse 16" / "John chapter 3"
+            chapter: re(format!(
+                r"(?i)\b({alt})\s+chapters?\s+({n})(?:\s+(?:(?:and|from|at)\s+)?verses?\s+({n})(?:\s*(?:to|through|-)\s*({n}))?)?\b"
+            )),
+            // 3. "Isaiah 40 verse 31"
+            spoken_verse: re(format!(
+                r"(?i)\b({said})\s+({n})\s+(?:(?:and|from|at)\s+)?verses?\s+({n})(?:\s*(?:to|through|-)\s*({n}))?\b"
+            )),
+            // 4. "Philippians 4-13", "John 3. 16": probably a verse.
+            loose_pair: re(format!(r"(?i)\b({said})\s+(\d{{1,3}})\s*[- ]\s*(\d{{1,3}})\b")),
+            // 5. "John 316": the colon went missing altogether.
+            joined: re(format!(r"(?i)\b({said})\s+(\d{{3,4}})\b")),
+            // 6. "Psalm 23"
+            bare_chapter: re(format!(r"(?i)\b({said})\s+(\d{{1,3}})\b")),
+        }
+    })
+}
+
+/// Below this a reference is a guess at what was meant: it may be offered on
+/// a card, but never shows live or projects itself.
+const SURE_REFERENCE: f32 = 0.8;
+
+/// The part of an unfinished sentence that can be trusted. A number at the
+/// very end may be cut short: "verse thirty-one" is heard as "verse 13"
+/// halfway through, which would show the wrong verse.
+pub fn settled_text(partial: &str) -> &str {
+    let mut text = partial.trim_end_matches(|c: char| !c.is_alphanumeric());
+    loop {
+        let start = text
+            .rfind(|c: char| !c.is_alphanumeric())
+            .map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
+        if text.is_empty() || word_number(&text[start..].to_lowercase()).is_none() {
+            return text;
+        }
+        text = text[..start].trim_end_matches(|c: char| !c.is_alphanumeric());
+    }
+}
+
+/// Detect direct Bible references in text. Verses are not checked against
+/// the Bible here; see `reference_suggestion`.
+pub fn parse_references(text: &str) -> Vec<Reference> {
+    let p = patterns();
+    let norm = fix_book_spelling(&normalize_text(&p.decimal.replace_all(text, "$1:$2")));
+    let (re_verse, re_chapter) = (&p.verse, &p.chapter);
 
     let mut out: Vec<Reference> = Vec::new();
     let mut push = |r: Reference, out: &mut Vec<Reference>| {
@@ -298,6 +413,52 @@ pub fn parse_references(text: &str) -> Vec<Reference> {
             },
             &mut out,
         );
+    }
+
+    let number = |m: Option<regex::Match>| m.and_then(|m| word_number(m.as_str()));
+    let make = |book: &str, chapter, verse, verse_end, confidence| {
+        resolve_book(book).map(|book| Reference { book, chapter, verse, verse_end, confidence })
+    };
+    for cap in p.spoken_verse.captures_iter(&norm) {
+        if let (Some(ch), Some(v)) = (number(cap.get(2)), number(cap.get(3))) {
+            if let Some(r) = make(&cap[1], ch, Some(v), number(cap.get(4)), 0.9) {
+                push(r, &mut out);
+            }
+        }
+    }
+    // Guesses only when nothing was said clearly.
+    if !out.iter().any(|r| r.verse.is_some()) {
+        for cap in p.loose_pair.captures_iter(&norm) {
+            if let (Some(ch), Some(v)) = (number(cap.get(2)), number(cap.get(3))) {
+                if let Some(r) = make(&cap[1], ch, Some(v), None, 0.7) {
+                    push(r, &mut out);
+                }
+            }
+        }
+        for cap in p.joined.captures_iter(&norm) {
+            for at in 1..=2 {
+                let (ch, v) = cap[2].split_at(at);
+                if v.starts_with('0') {
+                    continue;
+                }
+                if let (Ok(ch), Ok(v)) = (ch.parse(), v.parse()) {
+                    if let Some(r) = make(&cap[1], ch, Some(v), None, 0.65) {
+                        push(r, &mut out);
+                    }
+                }
+            }
+        }
+        for cap in p.bare_chapter.captures_iter(&norm) {
+            // "job 2", "mark 5" and "numbers 3" are everyday words.
+            if matches!(&cap[1], "job" | "mark" | "numbers") {
+                continue;
+            }
+            if let Some(ch) = number(cap.get(2)) {
+                if let Some(r) = make(&cap[1], ch, None, None, 0.6) {
+                    push(r, &mut out);
+                }
+            }
+        }
     }
 
     out.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap());
@@ -481,17 +642,23 @@ impl LiveMatcher {
 
         // A complete spoken reference is unambiguous — fire immediately
         // (unless a different candidate already holds this utterance's card).
-        for r in parse_references(text) {
+        for r in parse_references(settled_text(text)) {
             let keys = r.section_keys();
             if keys.is_empty() {
                 continue;
             }
             let item_id = format!("bible-kjv-{}", canonical_book_slug(&r.book));
             let key = (item_id.clone(), keys[0].clone());
+            if r.confidence < SURE_REFERENCE {
+                continue;
+            }
+            let preview = section_preview(store, &item_id, &keys[0]);
+            if preview.is_empty() {
+                continue; // no such verse
+            }
             if hold(&self.promoted, &key) {
                 return None;
             }
-            let preview = section_preview(store, &item_id, &keys[0]);
             self.promoted = Some(key);
             return Some(Suggestion {
                 id: String::new(),
@@ -612,6 +779,9 @@ pub fn analyze_transcript(
         }
         let item_id = format!("bible-kjv-{}", canonical_book_slug(&r.book));
         let preview = section_preview(store, &item_id, &keys[0]);
+        if preview.is_empty() {
+            continue; // no such verse
+        }
         if let Some(s) = service.upsert_suggestion(Suggestion {
             id: new_id(),
             kind: "reference".into(),
@@ -647,6 +817,37 @@ pub fn analyze_transcript(
     }
 
     results
+}
+
+/// "Turn to Psalm 23": a chapter with no verse. Offered from its first verse,
+/// and only for a finished sentence in which nothing more exact was found.
+pub fn chapter_suggestion(
+    store: &ContentStore,
+    service: &ServiceState,
+    text: &str,
+) -> Option<Suggestion> {
+    parse_references(text)
+        .into_iter()
+        .filter(|r| r.verse.is_none())
+        .find_map(|r| {
+            let slug = canonical_book_slug(&r.book);
+            let item_id = format!("bible-kjv-{slug}");
+            let section_key = format!("{slug}.{}.1", r.chapter);
+            let preview = section_preview(store, &item_id, &section_key);
+            if preview.is_empty() {
+                return None;
+            }
+            service.upsert_suggestion(Suggestion {
+                id: new_id(),
+                kind: "reference".into(),
+                label: r.label(),
+                item_id,
+                section_key,
+                confidence: r.confidence,
+                status: "pending".into(),
+                preview,
+            })
+        })
 }
 
 fn new_id() -> String {
@@ -822,6 +1023,70 @@ mod tests {
 
         let refs = parse_references("Genesis 1:1");
         assert_eq!(refs[0].book, "Genesis");
+    }
+
+    /// Every way the recogniser wrote a spoken reference in the voice check.
+    #[test]
+    fn understands_references_as_recognised_from_speech() {
+        for (heard, want) in [
+            ("John 3.16", "john.3.16"),
+            ("John 3. 16.", "john.3.16"),
+            ("John 316", "john.3.16"),
+            ("Look at Philippians 4-13.", "philippians.4.13"),
+            ("what the prophet told us in Isaiah 40 verse 31, and do not", "isaiah.40.31"),
+            ("Psalm 119, verse 105.", "psalms.119.105"),
+            ("Please find Habakuk chapter 2 verse 4.", "habakkuk.2.4"),
+            ("the book of Revelations 3:20", "revelation.3.20"),
+            ("Romans 8 from verse 28", "romans.8.28"),
+        ] {
+            let svc = crate::session::ServiceState::new();
+            let got = analyze_transcript(test_store(), &svc, heard);
+            assert_eq!(got.first().map(|s| s.section_key.as_str()), Some(want), "{heard}");
+        }
+    }
+
+    #[test]
+    fn a_number_still_being_said_is_not_trusted() {
+        assert_eq!(settled_text("in Isaiah 40 verse 13."), "in Isaiah 40 verse");
+        assert_eq!(settled_text("turn to John 3:1"), "turn to John");
+        assert_eq!(settled_text("Isaiah forty verse thirty"), "Isaiah forty verse");
+        assert_eq!(settled_text("Isaiah 40 verse 31, and do"), "Isaiah 40 verse 31, and do");
+        assert_eq!(settled_text("16"), "");
+        let mut lm = LiveMatcher::new();
+        assert!(lm.observe(test_store(), "told us in Isaiah 40 verse 13").is_none());
+        let s = lm.observe(test_store(), "told us in Isaiah 40 verse 31, and do not");
+        assert_eq!(s.expect("shown once settled").section_key, "isaiah.40.31");
+    }
+
+    #[test]
+    fn offers_a_chapter_from_its_first_verse() {
+        let svc = crate::session::ServiceState::new();
+        let text = "Let us open our Bibles to Psalm 23.";
+        assert!(analyze_transcript(test_store(), &svc, text).is_empty());
+        let s = chapter_suggestion(test_store(), &svc, text).expect("chapter offered");
+        assert_eq!((s.label.as_str(), s.section_key.as_str()), ("Psalms 23", "psalms.23.1"));
+        assert!(s.confidence < 0.75, "must never project itself");
+    }
+
+    #[test]
+    fn everyday_numbers_are_not_references() {
+        for text in [
+            "the time is 10:30",
+            "I am 40 verse or not",
+            "please sing song 5 verse 2",
+            "hymn number 5 verse 2",
+            "he lost his job 3 years ago and has 2 children",
+            "either 3 or 4 of you",
+            "turn to John 3:99",
+            "Psalms 120-134 are short",
+        ] {
+            let svc = crate::session::ServiceState::new();
+            let mut got = analyze_transcript(test_store(), &svc, text);
+            if !text.contains("120") && !text.contains("99") {
+                got.extend(chapter_suggestion(test_store(), &svc, text));
+            }
+            assert!(got.is_empty(), "{text}: {:?}", got.first().map(|s| &s.label));
+        }
     }
 
     #[test]

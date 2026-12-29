@@ -1974,7 +1974,16 @@ pub async fn start_listening(
                         }
                     }
                     if is_final || flush {
-                        let finals = intelligence::analyze_transcript(&store, &service, &text);
+                        let said = if is_final {
+                            text.as_str()
+                        } else {
+                            intelligence::settled_text(&text)
+                        };
+                        let mut finals =
+                            intelligence::analyze_transcript(&store, &service, said);
+                        if is_final && finals.is_empty() {
+                            finals.extend(intelligence::chapter_suggestion(&store, &service, &text));
+                        }
                         let confirmed: Vec<(String, String)> = finals
                             .iter()
                             .map(|s| (s.item_id.clone(), s.section_key.clone()))
