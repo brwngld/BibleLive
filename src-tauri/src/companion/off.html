@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>BibleLive</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center;
+    justify-content: center; padding: 24px; background: #131415; color: #eceae6;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { width: 100%; max-width: 320px; }
+  .mark {
+    display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 18px; border-radius: 12px;
+    background: #f0b347; color: #1d1504; font: 700 1.9rem Georgia, serif;
+  }
+  h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 4px; }
+  p { color: #a9a8a3; margin: 0 0 24px; }
+</style>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">B</div>
+    <h1>Phone access is off</h1>
+    <p>This page comes back by itself when it is turned on again.</p>
+  </main>
+<script>
+setInterval(async () => {
+  try { if ((await fetch('/')).ok) location.reload(); } catch {}
+}, 2000);
+</script>
+</body>
+</html>

@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
-/// How long the server waits between polls for a stop request.
+/// How often the server threads check that the server still works.
 const TICK: Duration = Duration::from_millis(80);
 /// Several threads, so one slow phone cannot freeze everybody else.
 const WORKERS: usize = 4;
@@ -46,7 +46,7 @@ const VIEW_SLOT_KEY: &str = "companion_view_slot";
 /// signed-in phones, and what viewers are shown.
 #[derive(Default)]
 pub struct CompanionHandle {
-    stop: Mutex<Option<Arc<AtomicBool>>>,
+    server: Mutex<Option<Arc<Server>>>,
     info: Mutex<Option<ServerInfo>>,
     access: Mutex<Access>,
     /// Which display viewers see: 1-5, or 0 = follow the active display.
@@ -66,7 +66,30 @@ struct Parked {
     since: Instant,
 }
 
-type Waiting = Arc<Mutex<Vec<Parked>>>;
+type Waiting = Mutex<Vec<Parked>>;
+
+/// Runs from the first time phone access is turned on until the app closes.
+/// While access is off it answers only "off". Closing it instead would leave
+/// connected phones hanging: tiny_http keeps their connections open and goes
+/// on reading requests from them that nobody would answer.
+struct Server {
+    http: tiny_http::Server,
+    port: u16,
+    on: AtomicBool,
+    /// It can take no more phones; the next start makes a new one.
+    broken: AtomicBool,
+    waiting: Waiting,
+}
+
+impl Server {
+    fn is_on(&self) -> bool {
+        self.on.load(Ordering::Relaxed) && !self.is_broken()
+    }
+
+    fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
+    }
+}
 
 #[derive(Clone)]
 struct ServerInfo {
@@ -97,7 +120,7 @@ pub struct CompanionInfo {
 impl CompanionHandle {
     /// Full status for the UI.
     pub fn status(&self) -> CompanionInfo {
-        let running = self.stop.lock().is_some();
+        let running = self.server.lock().as_ref().is_some_and(|s| s.is_on());
         let info = self.info.lock().clone().filter(|_| running);
         CompanionInfo {
             running,
@@ -190,8 +213,8 @@ fn saved_pin(store: &ContentStore, key: &str, len: usize) -> String {
     pin
 }
 
-/// Bind the usual port. Right after a stop it can stay busy for a moment, so
-/// wait briefly before moving on — a changed port would break saved links.
+/// Bind the usual port. Right after the app restarts it can stay busy for a
+/// moment, so wait briefly before moving on — a changed port would break saved links.
 fn bind() -> Option<(tiny_http::Server, u16)> {
     for _ in 0..5 {
         if let Ok(s) = tiny_http::Server::http(("0.0.0.0", PORTS[0])) {
@@ -204,7 +227,33 @@ fn bind() -> Option<(tiny_http::Server, u16)> {
         .find_map(|p| tiny_http::Server::http(("0.0.0.0", *p)).ok().map(|s| (s, *p)))
 }
 
-/// Start (or restart) the phone server on its own threads.
+/// The running server, or a new one on its own threads.
+fn server(app: &AppHandle, handle: &CompanionHandle) -> Option<Arc<Server>> {
+    let mut current = handle.server.lock();
+    if let Some(server) = current.as_ref().filter(|s| !s.is_broken()) {
+        return Some(server.clone());
+    }
+    let (http, port) = bind()?;
+    let server = Arc::new(Server {
+        http,
+        port,
+        on: AtomicBool::new(false),
+        broken: AtomicBool::new(false),
+        waiting: Waiting::default(),
+    });
+    {
+        let (app, server) = (app.clone(), server.clone());
+        std::thread::spawn(move || answer_waiting(&app, &server));
+    }
+    for _ in 0..WORKERS {
+        let (app, server) = (app.clone(), server.clone());
+        std::thread::spawn(move || serve(&app, &server));
+    }
+    *current = Some(server.clone());
+    Some(server)
+}
+
+/// Turn phone access on. If it was on already, everyone is signed out.
 pub fn start(app: &AppHandle, handle: &CompanionHandle, store: &ContentStore) -> Result<CompanionInfo, String> {
     stop(handle);
     let admin_pin = saved_pin(store, ADMIN_PIN_KEY, access::ADMIN_PIN_LEN);
@@ -218,34 +267,14 @@ pub fn start(app: &AppHandle, handle: &CompanionHandle, store: &ContentStore) ->
         .unwrap_or(0);
     handle.view_slot.store(view_slot, Ordering::Relaxed);
 
-    let Some((server, port)) = bind() else {
+    let Some(server) = server(app, handle) else {
         return Err("no free port in 8787-8792 for the phone server".into());
     };
     let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".into());
-    let url = format!("http://{ip}:{port}");
+    let url = format!("http://{ip}:{}", server.port);
     let firewall_ok = ensure_firewall_rule();
 
     handle.access.lock().reset(admin_pin.clone(), viewer_pin.clone());
-    let stop = Arc::new(AtomicBool::new(false));
-    let server = Arc::new(server);
-    let waiting = Waiting::default();
-    {
-        let (app, stop, waiting) = (app.clone(), stop.clone(), waiting.clone());
-        std::thread::spawn(move || answer_waiting(&app, &stop, &waiting));
-    }
-    for _ in 0..WORKERS {
-        let (server, app, stop) = (server.clone(), app.clone(), stop.clone());
-        let waiting = waiting.clone();
-        std::thread::spawn(move || {
-            serve(&server, &app, &stop, &waiting);
-            drop(server);
-            // tiny_http frees the port only when its accept loop wakes up. It
-            // tries to wake itself via 0.0.0.0, which Windows refuses, so do
-            // it here — otherwise a restart would land on another port.
-            let _ = std::net::TcpStream::connect(("127.0.0.1", port));
-        });
-    }
-
     *handle.info.lock() = Some(ServerInfo {
         qr_svg: qr_svg(&url),
         url,
@@ -253,13 +282,13 @@ pub fn start(app: &AppHandle, handle: &CompanionHandle, store: &ContentStore) ->
         viewer_pin,
         firewall_ok,
     });
-    *handle.stop.lock() = Some(stop);
+    server.on.store(true, Ordering::Relaxed);
     Ok(handle.status())
 }
 
 pub fn stop(handle: &CompanionHandle) {
-    if let Some(flag) = handle.stop.lock().take() {
-        flag.store(true, Ordering::Relaxed);
+    if let Some(server) = handle.server.lock().as_ref() {
+        server.on.store(false, Ordering::Relaxed);
     }
     *handle.info.lock() = None;
     handle.access.lock().reset(String::new(), String::new());
@@ -345,13 +374,27 @@ fn ensure_firewall_rule() -> bool {
     matches!(query(), Ok(out) if rule_exists(&out))
 }
 
-fn serve(server: &tiny_http::Server, app: &AppHandle, stop: &AtomicBool, waiting: &Waiting) {
-    while !stop.load(Ordering::Relaxed) {
-        match server.recv_timeout(TICK) {
-            Ok(Some(request)) => handle_request(request, app, waiting),
-            Ok(None) => {} // timeout tick — re-check stop flag
-            Err(e) => eprintln!("[companion] recv error: {e}"),
+fn serve(app: &AppHandle, server: &Server) {
+    while !server.is_broken() {
+        match server.http.recv_timeout(TICK) {
+            Ok(Some(request)) if server.is_on() => handle_request(request, app, &server.waiting),
+            Ok(Some(request)) => respond_off(request),
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("[companion] cannot take more phones: {e}");
+                server.broken.store(true, Ordering::Relaxed);
+            }
         }
+    }
+}
+
+/// The answer to everything while phone access is off.
+fn respond_off(request: tiny_http::Request) {
+    if request.url() == "/" {
+        // Comes back by itself once access is on again.
+        respond(request, 503, "text/html; charset=utf-8", include_str!("off.html").into(), None);
+    } else {
+        respond_json(request, 503, err("Phone access is turned off."));
     }
 }
 
@@ -393,14 +436,17 @@ fn state_or_wait(
 
 /// Answers held requests as soon as their page changes, the phone loses its
 /// access, or they have waited long enough.
-fn answer_waiting(app: &AppHandle, stop: &AtomicBool, waiting: &Waiting) {
+fn answer_waiting(app: &AppHandle, server: &Server) {
     let handle = app.state::<CompanionHandle>();
-    loop {
+    let waiting = &server.waiting;
+    while !server.is_broken() {
         std::thread::sleep(WAKE);
-        // Checked before access is: stopping also signs everyone out, and a
-        // phone told "signed out" would try to load a page that is gone.
-        if stop.load(Ordering::Relaxed) {
-            break;
+        // Checked before access is: turning it off also signs everyone out,
+        // and "off" is the truer answer.
+        if !server.is_on() {
+            let held = std::mem::take(&mut *waiting.lock());
+            held.into_iter().for_each(|p| respond_off(p.request));
+            continue;
         }
         if waiting.lock().is_empty() {
             continue;
@@ -439,9 +485,8 @@ fn answer_waiting(app: &AppHandle, stop: &AtomicBool, waiting: &Waiting) {
             }
         }
     }
-    for p in waiting.lock().drain(..) {
-        respond_json(p.request, 503, err("phone access was turned off"));
-    }
+    let held = std::mem::take(&mut *waiting.lock());
+    held.into_iter().for_each(|p| respond_off(p.request));
 }
 
 fn respond(request: tiny_http::Request, status: u16, content_type: &str, body: Vec<u8>, cookie: Option<String>) {
