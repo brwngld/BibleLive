@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>BibleLive User Manual</title>
+<meta name="author" content="BibleLive">
+<style>
+@font-face { font-family: "Noto Sans"; src: url("../../public/fonts/NotoSans.ttf"); font-weight: 100 900; }
+@page { size: A4; margin: 19mm 18mm 18mm; @bottom-left { content: "BibleLive User Manual"; font: 8pt "Noto Sans"; color: #6b6963; } @bottom-right { content: counter(page); font: 8pt "Noto Sans"; color: #6b6963; } }
+@page cover { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 10pt/1.5 "Noto Sans", sans-serif; color: #232220; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 9pt; break-before: page; break-after: avoid; }
+h1 span { color: #a86c00; margin-right: 6pt; }
+h2 { font-size: 12.5pt; line-height: 1.3; margin: 15pt 0 4pt; break-after: avoid; }
+p { margin: 0 0 7pt; orphans: 3; widows: 3; }
+ul, ol { margin: 0 0 8pt; padding-left: 16pt; } li { margin-bottom: 3pt; break-inside: avoid; }
+code { font: 9pt Consolas, monospace; background: #f1efea; padding: 0 3pt; border-radius: 2pt; white-space: nowrap; }
+kbd { font: 600 8.5pt "Noto Sans"; border: .75pt solid #b9b5aa; border-radius: 3pt; padding: 0 4pt; white-space: nowrap; }
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 9.3pt; line-height: 1.4; }
+th { text-align: left; border-bottom: 1.2pt solid #232220; padding: 4pt 8pt 4pt 0; }
+td { vertical-align: top; border-bottom: .6pt solid #d8d4ca; padding: 5pt 8pt 5pt 0; } tr { break-inside: avoid; } thead { display: table-header-group; }
+td:first-child { width: 30%; font-weight: 600; } .wide td:first-child { width: 38%; }
+figure { margin: 8pt 0 11pt; break-inside: avoid; } figure img { display: block; width: 100%; border-radius: 4pt; }
+figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; align-items: start; } .phones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12pt; margin: 8pt 0 11pt; break-inside: avoid; } .pair figure, .phones figure { margin: 0; } .pair { margin: 8pt 0 11pt; break-inside: avoid; }
+.note { background: #fbf1dc; padding: 7pt 10pt; border-radius: 4pt; margin: 8pt 0 11pt; break-inside: avoid; }
+.cover { page: cover; width: 210mm; height: 297mm; background: #131415; color: #eceae6; padding: 26mm 22mm; display: flex; flex-direction: column; overflow: hidden; }
+.mark { width: 23mm; height: 23mm; border-radius: 5mm; background: #f0b347; color: #1d1504; display: grid; place-items: center; font: 700 42pt/1 Georgia, serif; }
+.cover .t { font-size: 46pt; font-weight: 700; line-height: 1.1; margin: 16mm 0 3mm; } .cover .s { font-size: 17pt; color: #c9c7c1; } .cover img { width: 100%; border-radius: 3mm; margin-top: 18mm; } .cover .v { margin-top: auto; color: #a9a8a3; }
+.toc-title { font-size: 20pt; font-weight: 700; margin-bottom: 9pt; } .toc { list-style: none; padding: 0; } .toc a { display: flex; color: inherit; text-decoration: none; padding: 5.5pt 0; border-bottom: .6pt solid #d8d4ca; } .toc a b { width: 22pt; color: #a86c00; } .toc a i { margin-left: auto; font-style: normal; }
+</style>
+</head>
+<body>
+<section class="cover">
+  <div class="mark">B</div>
+  <div class="t">BibleLive</div>
+  <div class="s">User manual</div>
+  <img src="images/live.png" alt="The Live Service page, with John 3:16 in English and Asante Twi">
+  <div class="v">Version 0.2 for Windows 10 and 11</div>
+</section>
+
+<section style="break-before: page">
+  <div class="toc-title">Contents</div>
+  <ul class="toc"><!--TOC--></ul>
+  <div class="note"><b>In a hurry?</b> Read “Your first service” on page <!--P:first-->. It is enough to put a verse on the screen.</div>
+</section>
+
+<h1 id="start"><span>1</span>What BibleLive does</h1>
+<p>BibleLive puts scripture, songs, slides, pictures and videos on the screens in your church. It runs on one Windows PC and needs no internet during the service.</p>
+<ul>
+  <li><b>Bibles built in:</b> KJV, ASV and WEB in English, plus Asante Twi, Akuapem Twi and Ewe. Two versions can be shown side by side.</li>
+  <li><b>Five displays:</b> each can show something different on its own projector or monitor.</li>
+  <li><b>It listens:</b> when someone reads or quotes the English Bible, BibleLive finds the verse and offers to show it.</li>
+  <li><b>Phones:</b> a phone on the same Wi-Fi can be a remote control, or simply follow the screen.</li>
+</ul>
+<p>BibleLive only shows text that is in your library. It never writes scripture itself, and the sound it hears never leaves the PC.</p>
+<h2>Installing</h2>
+<ol>
+  <li>Copy the BibleLive setup file to the PC and open it. If Windows warns that it does not know the publisher, only continue if the file came from someone you trust.</li>
+  <li>Follow the steps, then open BibleLive from the desktop.</li>
+  <li>The first start takes a little longer, because the Bibles and hymns are being added. The first start after an update can also be slower.</li>
+</ol>
+<h2>Finding your way around</h2>
+<p>The pages are in the bar on the left. <kbd>Ctrl+1</kbd> to <kbd>Ctrl+5</kbd> open them too.</p>
+<table>
+  <tr><td>Library</td><td>Read, search and add Bibles, songs, slides and documents.</td></tr>
+  <tr><td>Displays</td><td>Set up the five displays: what they show, where, and how they look.</td></tr>
+  <tr><td>Voice</td><td>See word for word what the microphone hears, and the scripture found in it.</td></tr>
+  <tr><td>Live Service</td><td>Run the service. This is the page to keep open.</td></tr>
+  <tr><td>Settings</td><td>Microphone, backup and other things you set once.</td></tr>
+  <tr><td>Menu</td><td>At the bottom left: blank all displays, import, backup, keyboard shortcuts and Exit.</td></tr>
+</table>
+
+<h1 id="first"><span>2</span>Your first service</h1>
+<h2>Before people arrive</h2>
+<ol>
+  <li><b>Connect the projector.</b> In Windows, press <kbd>Windows+P</kbd> and choose <b>Extend</b>, so the projector is a second screen and not a copy of yours.</li>
+  <li><b>Tell BibleLive which screen to use.</b> Open <b>Displays</b>, select display 1, and under <b>Screen</b> choose the projector.</li>
+  <li><b>Open the output.</b> Press <b>Open output</b> on display 1. The projector turns black until you show something.</li>
+  <li><b>Plan the readings.</b> Open <b>Live Service</b>. Under <b>Queue</b>, type a reference such as <code>Psalm 23:1</code> and press <b>Add</b>. Add songs and slides from the list below it.</li>
+</ol>
+<h2>During the service</h2>
+<ol>
+  <li>Type a name, such as Sunday Morning, and press <b>Start service</b>. BibleLive now records what is shown.</li>
+  <li>Press <b>Show</b> beside something in the queue. It appears on the active display.</li>
+  <li>Press <b>Next</b> for the next verse, and <b>Previous</b> to go back.</li>
+  <li>Press <b>Blank</b> to clear the screen, and <b>Bring back</b> to return to the same verse.</li>
+</ol>
+<h2>Afterwards</h2>
+<p>Press <b>End service</b>. The record is kept under <b>Log</b>.</p>
+<div class="note"><b>Only one screen?</b> You can still practise. The output covers the whole screen, so press <kbd>Esc</kbd> to close it and return to BibleLive.</div>
+
+<h1 id="live"><span>3</span>Live Service</h1>
+<p>The left side shows the active display and its controls. The right side holds what you may want to put on it.</p>
+<figure style="width:74%"><img src="images/live.png" alt="Live Service page"><figcaption>Live Service. A heard verse waits at the top right, with the queue below it.</figcaption></figure>
+<h2>The active display</h2>
+<p>The five buttons above the preview are your displays. The one you choose is the <b>active display</b>. Next, Previous, Blank, the queue and the keyboard shortcuts all act on it.</p>
+<p>The line under the preview tells you whether people can see it: “On screen now”, “screen is blank”, or “Output closed, so this is only a preview”.</p>
+<h2>Queue</h2>
+<ul>
+  <li>Type a reference and press <b>Add</b>. For several verses, type <code>John 3:16-18</code>. Twi and Ewe names work too, such as <code>Yohane 3:16</code>.</li>
+  <li>Use the arrows to change the order, and the cross to remove something.</li>
+  <li>The queue stays until you press <b>Clear</b>, so you can prepare it the day before.</li>
+</ul>
+<h2>Blank all displays</h2>
+<p>The red button at the top right blanks every display at once. Press it again, now <b>Restore all displays</b>, to bring everything back.</p>
+<h2>Announcements</h2>
+<p>Under <b>Announce</b>, type a message, choose the display and how long it should stay, then press <b>Show announcement</b>. It appears over the lower part of the screen without changing what is behind it.</p>
+<h2>Log</h2>
+<p>While a service is running, the log records each item, the time and the display. Past services are listed below it.</p>
+
+<h1 id="displays"><span>4</span>Displays</h1>
+<p>Select a display on the left, then change it on the right under <b>Show</b>, <b>Screen</b> or <b>Look</b>.</p>
+<figure><img src="images/displays.png" alt="Displays page"><figcaption>Five displays: two Bible versions, a speaker’s view, a hymn, a welcome slide, and one that is free.</figcaption></figure>
+<h2>Show: what it shows</h2>
+<ul>
+  <li><b>Scripture:</b> choose the version, book, chapter and verse, or search for words. The rest of the chapter is ready behind it, so Next and Previous move through it one verse at a time.</li>
+  <li><b>Several verses together:</b> choose the last one under <b>To verse</b>. They share the screen, each with its number. A very long passage is spread over several screens. Press Next to go on.</li>
+  <li><b>Song or hymn</b> and <b>Slide:</b> choose the part to start with. Next moves through the rest.</li>
+  <li><b>Picture or video:</b> choose a file on the PC.</li>
+  <li><b>Move to the next verse by itself:</b> every 5 to 30 seconds, while the output is open.</li>
+</ul>
+<h2>Two Bible versions side by side</h2>
+<p>Choose the second one under <b>Second Bible version, side by side</b>. Next and Previous move both together.</p>
+<figure style="width:62%"><img src="images/out-pair.png" alt="John 3:16 in KJV and Asante Twi side by side"><figcaption>What the congregation sees: KJV with Asante Twi.</figcaption></figure>
+<h2>The same thing on two screens</h2>
+<p>Under <b>What it shows</b>, choose <b>Same as display 1</b>. The two then change together, but each keeps its own monitor and look. If a video is playing, only the first display has sound.</p>
+<h2>Speaker’s view</h2>
+<p>For a screen that faces the preacher, choose <b>Speaker’s view of display 1</b>. It shows the same text, what comes next and a clock. If the main screen is blank, the preacher still sees the text and a note saying so.</p>
+<figure style="width:62%"><img src="images/out-speaker.png" alt="Speaker's view with the next verse and a clock"><figcaption>The speaker’s view.</figcaption></figure>
+<h2>Screen: where it appears</h2>
+<p>Choose the monitor or projector. <b>Who can change it</b> decides what Automatic listening may do:</p>
+<table>
+  <tr><td>Auto</td><td>Automatic listening may change this display.</td></tr>
+  <tr><td>Manual</td><td>Only you change it, unless you have picked this display for Automatic listening yourself.</td></tr>
+  <tr><td>Lock</td><td>Automatic listening never changes it.</td></tr>
+</table>
+<h2>Look: fonts, colours and backgrounds</h2>
+<div class="pair">
+  <div>
+    <ul>
+      <li><b>Start from</b> sets a complete look with one click.</li>
+      <li><b>Font:</b> the first seven come with BibleLive and look the same on every PC. The others come from the PC itself.</li>
+      <li><b>Largest text size:</b> long passages shrink by themselves to fit the screen.</li>
+      <li>You can also change the colours, the alignment and the shadow, add a background picture, and choose how one verse changes to the next.</li>
+      <li><b>Saved looks:</b> give a look a name, then use it on any display.</li>
+    </ul>
+    <p>Some fonts do not have the letters ɛ and ɔ. If you choose one, BibleLive uses a similar font for Twi and Ewe, and tells you which.</p>
+  </div>
+  <figure><img src="images/look.png" alt="Look settings"></figure>
+</div>
+<h2>Saved layouts</h2>
+<p>A layout remembers the monitor, look and Auto, Manual or Lock choice of all five displays. Press <b>Saved layouts</b> at the top right, give it a name and save it. Next time, press <b>Use</b>, or choose it from the Menu.</p>
+
+<h1 id="library"><span>5</span>Library</h1>
+<p>Everything you can show is here. Choose a type on the left, or search everything at once.</p>
+<figure><img src="images/library.png" alt="Searching the Library in Twi"><figcaption>Ordinary letters are enough: “onyankopon doo ewiase” finds “Onyankopɔn dɔɔ ewiase”.</figcaption></figure>
+<h2>Searching</h2>
+<table class="wide">
+  <tr><td>A verse</td><td><code>John 3:16</code> or <code>Yohane 3:16</code></td></tr>
+  <tr><td>Words from the Bible</td><td><code>the lord is my shepherd</code></td></tr>
+  <tr><td>Words or a title from a song</td><td><code>amazing grace</code></td></tr>
+</table>
+<h2>Reading the Bible</h2>
+<p>Open any book, then choose the version, book and chapter at the top. When you change the version, you stay on the same chapter.</p>
+<p>In Ewe, book numbers come first, as in English: “1 Yohanes 4:8”.</p>
+<h2>Adding songs and documents</h2>
+<ol>
+  <li>Press <b>Import…</b>, then paste the words or choose a file: text, Word (.docx), or song XML from OpenLyrics or OpenSong.</li>
+  <li>Leave an empty line between verses. To name a part, put a line such as <code>[Verse 1]</code> or <code>Chorus:</code> above it.</li>
+  <li>Choose the type. Only songs and hymns appear under <b>Song or hymn</b> on the displays.</li>
+  <li>Choose the licence, then press <b>Import</b>. Copyrighted and unknown items are marked private.</li>
+</ol>
+<p>Please check that your church may show the words of a copyrighted song.</p>
+<h2>Making slides</h2>
+<figure style="width:72%"><img src="images/slides.png" alt="New slides window"></figure>
+<p>Press <b>New slides…</b>, give them a title and write the text. <b>Next brings in one line at a time</b> is useful for sermon points. Turn it off to show the whole slide at once.</p>
+<p>Three sets come with the app: Welcome, Announcements and Sermon points. Open one and press <b>Edit slides…</b> to make it yours.</p>
+
+<h1 id="voice"><span>6</span>Listening for scripture</h1>
+<p>BibleLive can listen to the preacher and find the verse being read or quoted. It understands <b>English only</b> for now. To show Twi or Ewe as well, use a second Bible version: the display then shows both when an English verse is found.</p>
+<h2>Set up the microphone</h2>
+<ol>
+  <li>Connect a microphone, or a cable from the sound mixer. A sound with only the preacher’s voice works best.</li>
+  <li>Open <b>Settings</b>, then <b>Sound and speech</b>, and choose it. If it is missing, press <b>Look again for devices</b>.</li>
+  <li>Open <b>Microphone test</b>, press <b>Test microphone</b> and speak for 8 seconds. You should see your words.</li>
+</ol>
+<p>Do this before every service, not only the first time.</p>
+<h2>Start listening</h2>
+<p>Press <b>Listen</b> on the Live Service page, or <b>Start listening</b> on the Voice page.</p>
+<figure style="width:88%"><img src="images/voice.png" alt="Voice page with a transcript and a heard verse"><figcaption>The Voice page: what was said on the left, the scripture found on the right.</figcaption></figure>
+<h2>How much it may do</h2>
+<table>
+  <tr><td>Manual</td><td>Only you change the displays.</td></tr>
+  <tr><td>Assisted</td><td>It suggests a verse. You press <b>Show</b> or <b>Ignore</b>. This is the usual choice.</td></tr>
+  <tr><td>Automatic</td><td>It shows verses it is sure about. You have 10 seconds to press <b>Undo</b>.</td></tr>
+</table>
+<p>For Automatic, choose a display under <b>Shows on</b>, or set a display to <b>Auto</b> under Displays, Screen. If there is none, you only get suggestions.</p>
+<h2>What it recognises</h2>
+<ul>
+  <li><b>A reference:</b> “John three sixteen”, “John chapter three verse sixteen”, “First Corinthians thirteen”.</li>
+  <li><b>A reading or quote:</b> the words themselves, as they are in KJV, ASV or WEB.</li>
+</ul>
+<p>It can mishear, especially with music, echo or a poor microphone. Look at the verse before you show it.</p>
+<h2>If it is slow or makes mistakes</h2>
+<p>Under Settings, <b>Speech model</b>, <b>Tiny</b> is the fastest and <b>Base</b> is more accurate. Both are included. Small and Medium must be downloaded, and need a strong PC.</p>
+
+<h1 id="phones"><span>7</span>Phones</h1>
+<p>A phone or tablet needs no app, only its browser. It must be on the <b>same Wi-Fi</b> as the PC.</p>
+<ol>
+  <li>On the PC, open <b>Live Service</b>, then <b>Phones</b>, and press <b>Start phone access</b>. The first time, Windows may ask for permission. Choose <b>Yes</b>.</li>
+  <li>On the phone, scan the code or type the address that is shown.</li>
+  <li>Enter a PIN and press <b>Join</b>.</li>
+</ol>
+<div class="pair">
+  <figure><img src="images/phones.png" alt="Phone access on the PC"><figcaption>Your own code, address and PINs will be different. The code is blurred here.</figcaption></figure>
+  <div>
+    <p><b>Viewer PIN, 4 digits.</b> Shows a copy of the screen and cannot change anything. You can give it to everyone.</p>
+    <p><b>Admin PIN, 6 digits.</b> A full remote control. Give it only to people who help run the service.</p>
+  </div>
+</div>
+<div class="phones" style="width:84%">
+  <figure><img src="images/ph-login.png" alt="Sign-in page on a phone"><figcaption>Signing in</figcaption></figure>
+  <figure><img src="images/ph-admin.png" alt="Admin remote control"><figcaption>An admin’s phone</figcaption></figure>
+  <figure><img src="images/ph-search.png" alt="Search on an admin's phone"><figcaption>Finding a verse</figcaption></figure>
+</div>
+<h2>What an admin can do</h2>
+<ul>
+  <li>Choose the active display, and use Next, Previous, Blank and Blank all displays.</li>
+  <li>Find a verse or song and show it. <code>john 3 16</code> and <code>yoh 3 16</code> both work, with no colon. For several verses, use <code>john 3 16-18</code>.</li>
+  <li>Show or ignore scripture that was heard, send announcements and remove phones.</li>
+</ul>
+<h2>Viewers</h2>
+<p>Viewers see the active display. To give them a fixed one, choose it under <b>Viewers see</b>. When a video is playing, phones show a message instead of the video.</p>
+<figure style="width:62%"><img src="images/ph-viewer.png" alt="A viewer's phone held sideways"><figcaption>A viewer’s phone, held sideways.</figcaption></figure>
+<h2>Keeping it safe</h2>
+<ul>
+  <li><b>Remove</b> signs a phone out, but it can sign in again with the PIN. Press <b>New PINs</b> to keep it out. This signs every phone out.</li>
+  <li>After five wrong PINs, a phone must wait one minute.</li>
+  <li>Use the church’s own Wi-Fi with a password. The connection is not encrypted, so avoid public Wi-Fi.</li>
+  <li>When you press <b>Stop phone access</b>, every phone is signed out.</li>
+</ul>
+
+<h1 id="keys"><span>8</span>Keyboard shortcuts</h1>
+<h2>Anywhere, even when another program is open</h2>
+<table>
+  <tr><td><kbd>Ctrl+Alt+1</kbd> to <kbd>5</kbd></td><td>Choose the active display</td></tr>
+  <tr><td><kbd>Ctrl+Alt+→</kbd></td><td>Next verse, part or slide</td></tr>
+  <tr><td><kbd>Ctrl+Alt+←</kbd></td><td>Previous</td></tr>
+  <tr><td><kbd>Ctrl+Alt+B</kbd></td><td>Blank the active display, or bring it back</td></tr>
+</table>
+<h2>On a full-screen output</h2>
+<table>
+  <tr><td><kbd>→</kbd> <kbd>←</kbd></td><td>Next and previous on that display</td></tr>
+  <tr><td><kbd>Tab</kbd></td><td>Go to the next open output</td></tr>
+  <tr><td><kbd>M</kbd></td><td>Move it to the next screen</td></tr>
+  <tr><td><kbd>Esc</kbd></td><td>Close it. What it was showing is kept.</td></tr>
+</table>
+<h2>In the BibleLive window</h2>
+<table><tr><td><kbd>Ctrl+1</kbd> to <kbd>5</kbd></td><td>Library, Displays, Voice, Live Service, Settings</td></tr></table>
+
+<h1 id="data"><span>9</span>Backup and moving to another PC</h1>
+<p>Choose <b>Menu</b>, then <b>Back up data…</b>, and save the file on a USB stick. It holds your library, slides, settings, looks, layouts, queue and service history.</p>
+<div class="note"><b>Pictures and videos are not in the backup.</b> BibleLive only remembers where they are on the PC, so copy those files yourself.</div>
+<h2>Moving to another PC</h2>
+<ol>
+  <li>Make a backup on the old PC.</li>
+  <li>Install BibleLive on the new PC and open it once.</li>
+  <li>Choose <b>Menu</b>, <b>Restore from backup…</b> and pick the file. It replaces everything in BibleLive on that PC, so you are asked to confirm.</li>
+  <li>Check the monitor of each display, because the new PC’s screens may have other names.</li>
+</ol>
+<p>A backup from an older version works too. The newer Bibles are added to it. If you use a downloaded speech model, copy that file as well.</p>
+
+<h1 id="help"><span>10</span>If something goes wrong</h1>
+<table class="wide">
+  <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
+  <tr><td>The projector shows my desktop, or a copy of my screen</td><td>Press <kbd>Windows+P</kbd> and choose <b>Extend</b>. Then choose the projector under Displays, Screen, and open the output.</td></tr>
+  <tr><td>The output covers BibleLive</td><td>Press <kbd>Esc</kbd> to close it. Choose another monitor, or press <kbd>M</kbd> on the output to move it.</td></tr>
+  <tr><td>The screen is black</td><td>See if the display is blank, and press <b>Bring back</b> or <kbd>Ctrl+Alt+B</kbd>. If the button at the top right says <b>Restore all displays</b>, press it.</td></tr>
+  <tr><td>A display says “Monitor missing”</td><td>Its projector is disconnected or switched off. BibleLive uses the main screen until it is back.</td></tr>
+  <tr><td>Next changes the wrong screen</td><td>Next works on the active display. Choose the right one above the preview, or with <kbd>Ctrl+Alt+1</kbd> to <kbd>5</kbd>.</td></tr>
+  <tr><td>The microphone hears nothing</td><td>Run the microphone test. Check that the right one is chosen, that it is not muted, and that Windows lets desktop apps use the microphone (Windows Settings, Privacy, Microphone).</td></tr>
+  <tr><td>Speech is written down, but no verse is found</td><td>Listening works in English only. Say the reference clearly, such as “John chapter three verse sixteen”, or try the Base model.</td></tr>
+  <tr><td>Automatic only makes suggestions</td><td>Choose a display under <b>Shows on</b>. It must not be on Lock. BibleLive also only suggests when it is less sure.</td></tr>
+  <tr><td>A phone cannot open the address</td><td>Check that it is on the same Wi-Fi as the PC and not using mobile data. Some guest networks keep devices apart, so try another one. If BibleLive shows a firewall warning, stop and start phone access and choose <b>Yes</b> when Windows asks.</td></tr>
+  <tr><td>A phone says “Phone access is off”</td><td>Start phone access again on the PC. The page comes back by itself, and asks for the PIN.</td></tr>
+  <tr><td>A picture or video no longer appears</td><td>The file was moved, renamed or deleted, or was on a USB stick. Choose it again.</td></tr>
+</table>
+<h2>Asking for help</h2>
+<p>Say what you did, what you expected and what happened, with a photo of the screen if you can. Give the version number from Settings, <b>About</b>. For sound problems, use <b>Make a report</b> under Microphone test.</p>
+<h2>Credits</h2>
+<p style="font-size:8.6pt">KJV, ASV and WEB are in the public domain. Asante Twi and Akuapem Twi Bibles © 1996, 2020 Biblica, Inc. Ewe Bible © 1988, 2006, 2020 Biblica, Inc. The Twi and Ewe Bibles are used under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), with headings and notes left out and Ewe book numbers shown first. The originals are free at www.biblica.com and open.bible. The pictures in this manual show some of this text. The fonts that come with BibleLive are used under the SIL Open Font License 1.1.</p>
+</body>
+</html>
