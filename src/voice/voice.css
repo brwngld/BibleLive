@@ -1,0 +1,17 @@
+/* Voice. The frame, side panel and heard cards are in page.css. */
+.voice .meter { margin-left: auto; width: 220px; }
+.meter { height: 10px; border-radius: 5px; background: var(--control); overflow: hidden; }
+.meter div { height: 100%; background: var(--soft); }
+.meter .heard-level { background: var(--amber); }
+
+.transcript {
+  display: flex; min-height: 0; overflow-y: auto; border-radius: 8px;
+  background: var(--surface); scrollbar-color: var(--control) transparent;
+}
+.transcript > .stage-note { margin: auto; max-width: 46ch; }
+.transcript ol { width: 100%; }
+.page .transcript ol { padding: 18px 22px; }
+.transcript li { display: grid; grid-template-columns: 64px minmax(0, 68ch); margin-bottom: 10px; font-size: 1.07rem; line-height: 1.55; }
+.transcript time { color: var(--soft); font-size: 0.87rem; line-height: 1.9; }
+.transcript .partial { color: var(--soft); }
+.earlier li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }

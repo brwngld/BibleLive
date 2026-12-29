@@ -1,6 +1,6 @@
 import { HOTKEYS } from "../hotkeys";
 
-/** Help → Keyboard shortcuts. The same list the Displays page shows. */
+/** Menu → Keyboard shortcuts. */
 export default function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

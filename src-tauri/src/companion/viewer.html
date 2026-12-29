@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<title>BibleLive</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; }
+  #screen {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background-size: cover; background-position: center; user-select: none; -webkit-user-select: none;
+  }
+  #content { width: 100%; padding: 0 6vw; line-height: 1.3; overflow-wrap: break-word; }
+  #content.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1em 5vw; }
+  @media (orientation: portrait) { #content.pair { grid-template-columns: 1fr; } }
+  .label { font-size: 0.55em; opacity: 0.85; margin-top: 0.7em; }
+  .pair .label.main { grid-column: 1 / -1; margin-top: 0; }
+  #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #message { font: 1rem system-ui, sans-serif; color: #94a3b8; text-align: center; padding: 24px; }
+  #notice {
+    position: fixed; left: 50%; bottom: calc(5vh + env(safe-area-inset-bottom)); transform: translateX(-50%);
+    width: max-content; max-width: 90vw; padding: 12px 18px; border-radius: 12px; text-align: center;
+    background: rgba(10,15,28,0.92); border: 1px solid rgba(148,163,184,0.4);
+    font: 600 1.1rem system-ui, sans-serif;
+  }
+  #bar {
+    position: fixed; left: 0; right: 0; top: 0; display: flex; gap: 10px; justify-content: center;
+    padding: calc(14px + env(safe-area-inset-top)) 14px 14px; background: rgba(10,15,28,0.94);
+  }
+  #bar button {
+    flex: 1; max-width: 200px; padding: 14px; font: 600 1rem system-ui, sans-serif;
+    color: #fff; background: #1e293b; border: 1px solid #475569; border-radius: 8px;
+  }
+  #bar #leave { background: #991b1b; border-color: #b91c1c; }
+  #offline { position: fixed; right: 10px; bottom: 10px; font: 0.8rem system-ui, sans-serif; color: #fbbf24; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <div id="screen">
+    <img id="picture" alt="" hidden>
+    <div id="content"></div>
+    <div id="message" hidden></div>
+  </div>
+  <div id="notice" role="status" hidden></div>
+  <div id="offline" hidden>Reconnecting…</div>
+  <div id="bar" hidden>
+    <button id="full">Full screen</button>
+    <button id="leave">Leave</button>
+  </div>
+<script>
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement;
+const canFull = !!(root.requestFullscreen || root.webkitRequestFullscreen);
+let last = '', view = null, barTimer;
+
+function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+async function goFull() {
+  try { await (root.requestFullscreen ? root.requestFullscreen({ navigationUI: 'hide' }) : root.webkitRequestFullscreen()); } catch {}
+}
+function showBar(on) {
+  clearTimeout(barTimer);
+  $('bar').hidden = !on;
+  $('full').hidden = !canFull || isFull();
+  if (on) barTimer = setTimeout(() => showBar(false), 5000);
+}
+// Browsers only allow full screen from a tap, so the first tap turns it on.
+let first = true;
+$('screen').onclick = () => {
+  if (first && canFull && !isFull()) { first = false; goFull(); return; }
+  first = false;
+  showBar($('bar').hidden);
+};
+$('full').onclick = () => { showBar(false); goFull(); };
+$('leave').onclick = async () => {
+  try { await fetch('/logout', { method: 'POST' }); } catch {}
+  location.replace('/');
+};
+
+function add(parent, cls, text) {
+  const d = document.createElement('div');
+  if (cls) d.className = cls;
+  d.textContent = text || '\u00a0';
+  parent.appendChild(d);
+  return d;
+}
+
+function render() {
+  const v = view, box = $('content'), st = v.style || {};
+  $('notice').hidden = !v.notice;
+  $('notice').textContent = v.notice || '';
+  $('message').hidden = true;
+  box.textContent = '';
+  box.className = '';
+  $('screen').style.background = v.blank ? '#000' : st.bgColor;
+  const isImage = !v.blank && v.kind === 'image' && v.image;
+  $('picture').hidden = !isImage;
+  if (isImage) $('picture').src = v.image; else $('picture').removeAttribute('src');
+  if (v.blank || isImage) return;
+  if (v.kind === 'video') {
+    $('message').hidden = false;
+    $('message').textContent = 'A video is playing on the main screen.';
+    return;
+  }
+  if (v.bg) {
+    $('screen').style.backgroundImage = `url("${v.bg}")`;
+    $('screen').style.backgroundSize = 'cover';
+    $('screen').style.backgroundPosition = 'center';
+  }
+  box.style.fontFamily = st.fontFamily;
+  box.style.color = st.textColor;
+  box.style.textAlign = st.align;
+  box.style.textShadow = st.textShadow ? '0 2px 14px rgba(0,0,0,0.85)' : 'none';
+  if (v.pair) {
+    box.className = 'pair';
+    for (const [lines, version] of [[v.lines, v.version], [v.pair.lines, v.pair.version]]) {
+      const col = box.appendChild(document.createElement('div'));
+      add(col, '', lines.join(' '));
+      add(col, 'label', version);
+    }
+    add(box, 'label main', v.label);
+  } else if (v.kind === 'scripture') {
+    add(box, '', v.lines.join(' '));
+    add(box, 'label', v.label);
+  } else {
+    v.lines.forEach((l) => add(box, '', l));
+    add(box, 'label', v.kind === 'lyrics' ? [v.title, v.label].filter(Boolean).join(' · ') : v.label);
+  }
+  fit();
+}
+
+// Start from the size chosen for the display (scaled up for upright phones),
+// then shrink until everything fits.
+function fit() {
+  if (!view || view.blank || !view.style) return;
+  const box = $('content');
+  let size = Math.max(16, (view.style.fontSize / 100) * Math.max(innerWidth, innerHeight * 0.75));
+  box.style.fontSize = size + 'px';
+  for (let i = 0; i < 60 && size > 9 && (box.scrollHeight > innerHeight * 0.9 || box.scrollWidth > innerWidth); i++) {
+    size *= 0.94;
+    box.style.fontSize = size + 'px';
+  }
+}
+addEventListener('resize', fit);
+
+async function poll() {
+  try {
+    const res = await fetch('/view');
+    if (res.status === 403) { location.replace('/'); return; } // access removed
+    const text = await res.text();
+    $('offline').hidden = true;
+    if (text !== last) { last = text; view = JSON.parse(text); render(); }
+  } catch {
+    $('offline').hidden = false;
+  }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

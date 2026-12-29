@@ -1,68 +1,151 @@
-//! Phone companion — a browser-first remote over the church LAN.
+//! Phone access — browser-first, over the church LAN.
 //!
-//! The desktop app serves a small mobile page (no app store, nothing to
-//! install): the operator's phone opens `http://<pc-ip>:<port>/` on the
-//! same Wi-Fi and gets the display strip, suggestion SHOW/IGNORE, blank
-//! controls and the announcement box. Access is gated by a 4-digit PIN
-//! shown next to the URL in the app. v1 is remote control only — the
-//! phone-microphone audio path is a later increment.
+//! The desktop app serves small mobile pages (no app store, nothing to
+//! install): a phone on the same Wi-Fi opens `http://<pc-ip>:<port>/` and
+//! signs in with a PIN. The admin PIN gives the remote control (displays,
+//! suggestions, announcements, who is connected); the viewer PIN gives a
+//! full-screen, watch-only copy of what is being displayed. See `access`.
+
+mod access;
 
 use crate::commands::{self, NotifyPayload};
 use crate::content::ContentStore;
 use crate::display::{self, DisplayManager};
 use crate::session::ServiceState;
+use access::{Access, LoginError, Phone, Role};
+use parking_lot::Mutex;
 use serde::Serialize;
+use std::collections::HashMap;
+use std::io::Read;
 use std::net::UdpSocket;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 /// How long the server waits between polls for a stop request.
 const TICK: Duration = Duration::from_millis(80);
+/// Several threads, so one slow phone cannot freeze everybody else.
+const WORKERS: usize = 4;
+const MAX_BODY: u64 = 16 * 1024;
 const PORTS: [u16; 6] = [8787, 8788, 8789, 8790, 8791, 8792];
+const COOKIE: &str = "bl_session";
+const ADMIN_PIN_KEY: &str = "companion_admin_pin";
+const VIEWER_PIN_KEY: &str = "companion_viewer_pin";
+const VIEW_SLOT_KEY: &str = "companion_view_slot";
 
-/// Managed handle: which server (if any) is running, how to stop it, and
-/// the address/PIN to show the operator (survives page/tab changes).
+/// Managed handle: the running server (if any), its address and PINs, the
+/// signed-in phones, and what viewers are shown.
 #[derive(Default)]
 pub struct CompanionHandle {
-    stop: parking_lot::Mutex<Option<Arc<AtomicBool>>>,
-    info: parking_lot::Mutex<Option<CompanionInfo>>,
+    stop: Mutex<Option<Arc<AtomicBool>>>,
+    info: Mutex<Option<ServerInfo>>,
+    access: Mutex<Access>,
+    /// Which display viewers see: 1-5, or 0 = follow the active display.
+    view_slot: AtomicU8,
+    /// Announcement currently over each display, for phones that poll.
+    notices: Mutex<HashMap<u8, (NotifyPayload, Instant)>>,
 }
 
-impl CompanionHandle {
-    pub fn is_running(&self) -> bool {
-        self.stop.lock().is_some()
-    }
-
-    /// Full status for the UI: running flag + url/pin while running.
-    pub fn status(&self) -> CompanionInfo {
-        let info = self.info.lock().clone();
-        match (self.is_running(), info) {
-            (true, Some(i)) => i,
-            _ => CompanionInfo {
-                running: false,
-                url: None,
-                pin: None,
-                qr_svg: None,
-                firewall_ok: true,
-            },
-        }
-    }
+#[derive(Clone)]
+struct ServerInfo {
+    url: String,
+    admin_pin: String,
+    viewer_pin: String,
+    qr_svg: String,
+    firewall_ok: bool,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CompanionInfo {
     pub running: bool,
-    /// The FULL link including ?pin= — one thing to open, nothing to type.
+    /// The address to open. Never contains a PIN.
     pub url: Option<String>,
-    pub pin: Option<String>,
-    /// QR code (SVG) of the full link, shown next to it for scanning.
+    pub admin_pin: Option<String>,
+    pub viewer_pin: Option<String>,
+    /// QR code (SVG) of the address.
     pub qr_svg: Option<String>,
     /// False when the Windows Firewall rule could not be confirmed — the
     /// phone then cannot reach the server even on the same Wi-Fi.
     pub firewall_ok: bool,
+    pub view_slot: u8,
+    pub phones: Vec<Phone>,
+}
+
+impl CompanionHandle {
+    /// Full status for the UI.
+    pub fn status(&self) -> CompanionInfo {
+        let running = self.stop.lock().is_some();
+        let info = self.info.lock().clone().filter(|_| running);
+        CompanionInfo {
+            running,
+            url: info.as_ref().map(|i| i.url.clone()),
+            admin_pin: info.as_ref().map(|i| i.admin_pin.clone()),
+            viewer_pin: info.as_ref().map(|i| i.viewer_pin.clone()),
+            firewall_ok: info.as_ref().map_or(true, |i| i.firewall_ok),
+            qr_svg: info.map(|i| i.qr_svg),
+            view_slot: self.view_slot.load(Ordering::Relaxed),
+            phones: self.access.lock().phones(Instant::now()),
+        }
+    }
+
+    pub fn remove_phone(&self, id: u64) -> bool {
+        self.access.lock().remove(id)
+    }
+
+    pub fn remove_viewers(&self) {
+        self.access.lock().remove_viewers();
+    }
+
+    pub fn set_view_slot(&self, store: &ContentStore, slot: u8) -> Result<(), String> {
+        if slot > 5 {
+            return Err("slot must be 0-5".into());
+        }
+        self.view_slot.store(slot, Ordering::Relaxed);
+        store
+            .set_setting(VIEW_SLOT_KEY, &slot.to_string())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Replace both PINs and sign every phone out.
+    pub fn new_pins(&self, store: &ContentStore) -> Result<(), String> {
+        let admin = access::random_pin(access::ADMIN_PIN_LEN);
+        let viewer = access::random_pin(access::VIEWER_PIN_LEN);
+        store.set_setting(ADMIN_PIN_KEY, &admin).map_err(|e| e.to_string())?;
+        store.set_setting(VIEWER_PIN_KEY, &viewer).map_err(|e| e.to_string())?;
+        if let Some(i) = self.info.lock().as_mut() {
+            i.admin_pin = admin.clone();
+            i.viewer_pin = viewer.clone();
+        }
+        self.access.lock().reset(admin, viewer);
+        Ok(())
+    }
+
+    fn notice_for(&self, slot: u8) -> Option<String> {
+        let mut notices = self.notices.lock();
+        let expired = notices.get(&slot).is_some_and(|(n, at)| {
+            n.duration_ms > 0 && at.elapsed() >= Duration::from_millis(n.duration_ms)
+        });
+        if expired {
+            notices.remove(&slot);
+        }
+        notices.get(&slot).map(|(n, _)| n.text.clone())
+    }
+}
+
+/// Show (or, with empty text, hide) an announcement on a display and on the
+/// phones watching it.
+pub fn announce(app: &AppHandle, payload: NotifyPayload) {
+    if let Some(handle) = app.try_state::<CompanionHandle>() {
+        let mut notices = handle.notices.lock();
+        if payload.text.is_empty() {
+            notices.remove(&payload.slot);
+        } else {
+            notices.insert(payload.slot, (payload.clone(), Instant::now()));
+        }
+    }
+    let _ = app.emit("display-notify", payload);
 }
 
 /// Best-effort LAN IP: ask the OS which local interface would route to the
@@ -74,65 +157,77 @@ fn lan_ip() -> Option<String> {
     Some(addr.ip().to_string())
 }
 
-fn pin_from_store(store: &ContentStore) -> String {
-    if let Ok(Some(saved)) = store.get_setting("companion_pin") {
-        if saved.len() == 4 && saved.chars().all(|c| c.is_ascii_digit()) {
+/// The saved PIN, or a new one if none (or a malformed one) is stored.
+fn saved_pin(store: &ContentStore, key: &str, len: usize) -> String {
+    if let Ok(Some(saved)) = store.get_setting(key) {
+        if saved.len() == len && saved.chars().all(|c| c.is_ascii_digit()) {
             return saved;
         }
     }
-    // 4 digits from the clock — good enough for a LAN-only gate that the
-    // operator hands out personally.
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as u64 + d.as_secs())
-        .unwrap_or(0);
-    let pin = format!("{:04}", nanos % 10_000);
-    let _ = store.set_setting("companion_pin", &pin);
+    let pin = access::random_pin(len);
+    let _ = store.set_setting(key, &pin);
     pin
 }
 
-/// Start (or restart) the companion server on its own thread.
+/// Bind the usual port. Right after a stop it can stay busy for a moment, so
+/// wait briefly before moving on — a changed port would break saved links.
+fn bind() -> Option<(tiny_http::Server, u16)> {
+    for _ in 0..5 {
+        if let Ok(s) = tiny_http::Server::http(("0.0.0.0", PORTS[0])) {
+            return Some((s, PORTS[0]));
+        }
+        std::thread::sleep(TICK);
+    }
+    PORTS[1..]
+        .iter()
+        .find_map(|p| tiny_http::Server::http(("0.0.0.0", *p)).ok().map(|s| (s, *p)))
+}
+
+/// Start (or restart) the phone server on its own threads.
 pub fn start(app: &AppHandle, handle: &CompanionHandle, store: &ContentStore) -> Result<CompanionInfo, String> {
     stop(handle);
-    let pin = pin_from_store(store);
-    let stop = Arc::new(AtomicBool::new(false));
+    let admin_pin = saved_pin(store, ADMIN_PIN_KEY, access::ADMIN_PIN_LEN);
+    let viewer_pin = saved_pin(store, VIEWER_PIN_KEY, access::VIEWER_PIN_LEN);
+    let view_slot = store
+        .get_setting(VIEW_SLOT_KEY)
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|s| *s <= 5)
+        .unwrap_or(0);
+    handle.view_slot.store(view_slot, Ordering::Relaxed);
 
-    let mut server = None;
-    let mut port = 0u16;
-    for p in PORTS {
-        match tiny_http::Server::http(("0.0.0.0", p)) {
-            Ok(s) => {
-                server = Some(s);
-                port = p;
-                break;
-            }
-            Err(_) => continue,
-        }
-    }
-    let Some(server) = server else {
-        return Err("no free port in 8787-8792 for the companion server".into());
+    let Some((server, port)) = bind() else {
+        return Err("no free port in 8787-8792 for the phone server".into());
     };
     let ip = lan_ip().unwrap_or_else(|| "127.0.0.1".into());
-    let full_url = format!("http://{ip}:{port}/?pin={pin}");
+    let url = format!("http://{ip}:{port}");
     let firewall_ok = ensure_firewall_rule();
 
-    let app_thread = app.clone();
-    let stop_thread = stop.clone();
-    let pin_thread = pin.clone();
-    std::thread::spawn(move || {
-        serve(server, app_thread, stop_thread, pin_thread);
-    });
+    handle.access.lock().reset(admin_pin.clone(), viewer_pin.clone());
+    let stop = Arc::new(AtomicBool::new(false));
+    let server = Arc::new(server);
+    for _ in 0..WORKERS {
+        let (server, app, stop) = (server.clone(), app.clone(), stop.clone());
+        std::thread::spawn(move || {
+            serve(&server, &app, &stop);
+            drop(server);
+            // tiny_http frees the port only when its accept loop wakes up. It
+            // tries to wake itself via 0.0.0.0, which Windows refuses, so do
+            // it here — otherwise a restart would land on another port.
+            let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        });
+    }
 
-    *handle.stop.lock() = Some(stop);
-    let info = CompanionInfo {
-        running: true,
-        url: Some(full_url.clone()),
-        pin: Some(pin),
-        qr_svg: Some(qr_svg(&full_url)),
+    *handle.info.lock() = Some(ServerInfo {
+        qr_svg: qr_svg(&url),
+        url,
+        admin_pin,
+        viewer_pin,
         firewall_ok,
-    };
-    *handle.info.lock() = Some(info.clone());
-    Ok(info)
+    });
+    *handle.stop.lock() = Some(stop);
+    Ok(handle.status())
 }
 
 pub fn stop(handle: &CompanionHandle) {
@@ -140,13 +235,24 @@ pub fn stop(handle: &CompanionHandle) {
         flag.store(true, Ordering::Relaxed);
     }
     *handle.info.lock() = None;
+    handle.access.lock().reset(String::new(), String::new());
 }
 
-fn authorized(url: &str, pin: &str) -> bool {
-    url.splitn(2, '?')
-        .nth(1)
-        .map(|q| q.split('&').any(|kv| kv == format!("pin={pin}")))
-        .unwrap_or(false)
+fn header_value(request: &tiny_http::Request, name: &'static str) -> String {
+    request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv(name))
+        .map(|h| h.value.as_str().to_string())
+        .unwrap_or_default()
+}
+
+fn session_token(cookies: &str) -> &str {
+    cookies
+        .split(';')
+        .filter_map(|c| c.trim().split_once('='))
+        .find(|(k, _)| *k == COOKIE)
+        .map_or("", |(_, v)| v)
 }
 
 /// Minimal SVG QR code of the connection link (scannable from the phone).
@@ -212,92 +318,181 @@ fn ensure_firewall_rule() -> bool {
     matches!(query(), Ok(out) if rule_exists(&out))
 }
 
-fn serve(server: tiny_http::Server, app: AppHandle, stop: Arc<AtomicBool>, pin: String) {
+fn serve(server: &tiny_http::Server, app: &AppHandle, stop: &AtomicBool) {
     while !stop.load(Ordering::Relaxed) {
         match server.recv_timeout(TICK) {
-            Ok(Some(request)) => {
-                handle_request(request, &app, &pin);
-            }
+            Ok(Some(request)) => handle_request(request, app),
             Ok(None) => {} // timeout tick — re-check stop flag
-            Err(e) => {
-                eprintln!("[companion] recv error: {e}");
+            Err(e) => eprintln!("[companion] recv error: {e}"),
+        }
+    }
+}
+
+fn respond(request: tiny_http::Request, status: u16, content_type: &str, body: Vec<u8>, cookie: Option<String>) {
+    let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap();
+    // "/" depends on who is signed in, so nothing here may be cached.
+    let mut r = tiny_http::Response::from_data(body)
+        .with_status_code(status)
+        .with_header(header("Content-Type", content_type))
+        .with_header(header("Cache-Control", "no-store"));
+    if let Some(c) = cookie {
+        r = r.with_header(header("Set-Cookie", &c));
+    }
+    let _ = request.respond(r);
+}
+
+fn respond_json(request: tiny_http::Request, status: u16, json: String) {
+    respond(request, status, "application/json", json.into_bytes(), None);
+}
+
+fn read_body(request: &mut tiny_http::Request) -> String {
+    let mut body = String::new();
+    let _ = request.as_reader().take(MAX_BODY).read_to_string(&mut body);
+    body
+}
+
+fn handle_request(mut request: tiny_http::Request, app: &AppHandle) {
+    use tiny_http::Method::{Get, Post};
+    let method = request.method().clone();
+    let path = request.url().split('?').next().unwrap_or("/").to_string();
+    let handle = app.state::<CompanionHandle>();
+    let cookies = header_value(&request, "Cookie");
+    let token = session_token(&cookies);
+    let role = handle.access.lock().check(token, Instant::now());
+
+    match (&method, path.as_str(), role) {
+        (Get, "/", _) => {
+            let page = match role {
+                None => include_str!("login.html"),
+                Some(Role::Admin) => include_str!("page.html"),
+                Some(Role::Viewer) => include_str!("viewer.html"),
+            };
+            respond(request, 200, "text/html; charset=utf-8", page.into(), None);
+        }
+        (Post, "/login", _) => {
+            #[derive(serde::Deserialize)]
+            struct Login {
+                pin: String,
+                #[serde(default)]
+                name: String,
+            }
+            let Ok(l) = serde_json::from_str::<Login>(&read_body(&mut request)) else {
+                return respond_json(request, 400, err("bad request"));
+            };
+            let Some(ip) = request.remote_addr().map(|a| a.ip()) else {
+                return respond_json(request, 400, err("unknown address"));
+            };
+            let ua = header_value(&request, "User-Agent");
+            let result = handle.access.lock().login(ip, &l.pin, &l.name, &ua, Instant::now());
+            match result {
+                Ok(token) => {
+                    let cookie = format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200");
+                    respond(request, 200, "application/json", ok().into(), Some(cookie));
+                }
+                Err(LoginError::WrongPin) => respond_json(request, 403, err("That PIN is not right.")),
+                Err(LoginError::LockedOut) => {
+                    respond_json(request, 429, err("Too many tries. Wait a minute, then try again."))
+                }
+                Err(LoginError::Full) => respond_json(request, 503, err("Too many phones are connected.")),
             }
         }
-    }
-    println!("[companion] stopped");
-}
-
-fn handle_request(mut request: tiny_http::Request, app: &AppHandle, pin: &str) {
-    let url = request.url().to_string();
-    let method = request.method().clone();
-    let path = url.split('?').next().unwrap_or("/").to_string();
-
-    // The page itself is public (it only asks for the PIN); data and
-    // commands require the pin query parameter.
-    if !(method == tiny_http::Method::Get && path == "/") && !authorized(&url, pin) {
-        let _ = request.respond(
-            tiny_http::Response::from_string(r#"{"ok":false,"error":"bad pin"}"#)
-                .with_status_code(403)
-                .with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..])
-                        .unwrap(),
-                ),
-        );
-        return;
-    }
-
-    // "/3533" (the PIN typed as a path — an easy mistake) redirects to the
-    // real link.
-    if method == tiny_http::Method::Get {
-        let digits = path.trim_start_matches('/');
-        if digits.len() == 4 && digits.chars().all(|c| c.is_ascii_digit()) {
-            let _ = request.respond(
-                tiny_http::Response::empty(302).with_header(
-                    {
-                        let loc: Vec<u8> = b"/?pin="
-                            .iter()
-                            .copied()
-                            .chain(digits.as_bytes().iter().copied())
-                            .collect();
-                        tiny_http::Header::from_bytes(&b"Location"[..], &loc[..]).unwrap()
-                    }
-                ),
-            );
-            return;
+        (Post, "/logout", _) => {
+            handle.access.lock().logout(token);
+            respond_json(request, 200, ok());
         }
-    }
-
-    match (&method, path.as_str()) {
-        (tiny_http::Method::Get, "/") => {
-            let _ = request.respond(
-                tiny_http::Response::from_string(include_str!("page.html")).with_header(
-                    tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..])
-                        .unwrap(),
-                ),
-            );
+        // Everything below needs a signed-in phone.
+        (_, _, None) => respond_json(request, 403, err("signed out")),
+        (Get, "/view", Some(_)) => respond_json(request, 200, viewer_snapshot(app, &handle)),
+        (Get, "/img/content", Some(_)) => respond_image(request, app, &handle, false),
+        (Get, "/img/bg", Some(_)) => respond_image(request, app, &handle, true),
+        (Get, "/state", Some(Role::Admin)) => respond_json(request, 200, snapshot(app, &handle)),
+        (Post, "/cmd", Some(Role::Admin)) => {
+            let reply = run_command(app, &read_body(&mut request));
+            respond_json(request, 200, reply);
         }
-        (tiny_http::Method::Get, "/state") => {
-            let json = snapshot(app);
-            respond_json(request, &json);
-        }
-        (tiny_http::Method::Post, "/cmd") => {
-            let mut body = String::new();
-            let _ = request.as_reader().read_to_string(&mut body);
-            let reply = run_command(app, &body);
-            respond_json(request, &reply);
-        }
-        _ => {
-            let _ = request.respond(tiny_http::Response::empty(404));
-        }
+        (_, "/state" | "/cmd", Some(Role::Viewer)) => respond_json(request, 403, err("admins only")),
+        _ => respond_json(request, 404, err("not found")),
     }
 }
 
-fn respond_json(request: tiny_http::Request, json: &str) {
-    let _ = request.respond(
-        tiny_http::Response::from_string(json.to_string()).with_header(
-            tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap(),
-        ),
-    );
+/// What the display chosen for viewers is showing right now.
+fn viewed_content(app: &AppHandle, handle: &CompanionHandle) -> display::SlotContentEvent {
+    let mgr = app.state::<DisplayManager>();
+    let slot = match handle.view_slot.load(Ordering::Relaxed) {
+        0 => mgr.active_display(),
+        n => n,
+    };
+    let view = mgr.slots().swap_remove(slot.clamp(1, 5) as usize - 1);
+    let mut content = view.content;
+    content.blank |= view.blank || content.kind == "blank";
+    content
+}
+
+/// Changes whenever the picture does, so phones know to reload it.
+fn image_url(kind: &str, path: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    format!("/img/{kind}?v={:x}", h.finish())
+}
+
+/// The viewer's copy of the screen. File paths on this PC are never sent, and
+/// a blanked display sends no text at all.
+fn viewer_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
+    let c = viewed_content(app, handle);
+    let notice = handle.notice_for(c.slot);
+    if c.blank {
+        return serde_json::json!({ "ok": true, "blank": true, "notice": notice }).to_string();
+    }
+    serde_json::json!({
+        "ok": true,
+        "blank": false,
+        "notice": notice,
+        "kind": c.kind,
+        "title": c.title,
+        "label": c.label,
+        "lines": c.lines,
+        "version": c.version,
+        "pair": c.pair,
+        "image": c.image_path.as_deref().map(|p| image_url("content", p)),
+        "bg": c.style.bg_image.as_deref().map(|p| image_url("bg", p)),
+        "style": {
+            "fontFamily": c.style.font_family,
+            "fontSize": c.style.font_size,
+            "textColor": c.style.text_color,
+            "bgColor": c.style.bg_color,
+            "align": c.style.align,
+            "textShadow": c.style.text_shadow,
+        },
+    })
+    .to_string()
+}
+
+fn respond_image(request: tiny_http::Request, app: &AppHandle, handle: &CompanionHandle, bg: bool) {
+    let c = viewed_content(app, handle);
+    let path = if c.blank {
+        None
+    } else if bg {
+        c.style.bg_image
+    } else {
+        c.image_path
+    };
+    let loaded = path.and_then(|p| {
+        let ext = p.rsplit('.').next()?.to_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "png" => "image/png",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            "bmp" => "image/bmp",
+            _ => return None,
+        };
+        Some((mime, std::fs::read(p).ok()?))
+    });
+    match loaded {
+        Some((mime, bytes)) => respond(request, 200, mime, bytes, None),
+        None => respond_json(request, 404, err("no image")),
+    }
 }
 
 #[derive(Serialize)]
@@ -306,14 +501,16 @@ struct StateSnapshot<'a> {
     ok: bool,
     slots: &'a [display::SlotView],
     suggestions: Vec<crate::intelligence::Suggestion>,
+    phones: Vec<Phone>,
 }
 
-fn snapshot(app: &AppHandle) -> String {
+fn snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
     let slots = app.state::<DisplayManager>().slots();
     let service = app.state::<Arc<ServiceState>>();
     let snap = StateSnapshot {
         ok: true,
         slots: &slots,
+        phones: handle.access.lock().phones(Instant::now()),
         suggestions: service
             .pending_suggestions()
             .into_iter()
@@ -335,6 +532,7 @@ fn run_command(app: &AppHandle, body: &str) -> String {
         #[serde(default)]
         value: Option<serde_json::Value>,
         id: Option<String>,
+        phone: Option<u64>,
         text: Option<String>,
         duration_ms: Option<u64>,
     }
@@ -424,11 +622,9 @@ fn run_command(app: &AppHandle, body: &str) -> String {
             if !(1..=5).contains(&slot) {
                 return err("slot out of range");
             }
-            if text.trim().is_empty() {
-                return err("empty announcement");
-            }
-            let _ = app.emit(
-                "display-notify",
+            // Empty text hides the current announcement.
+            announce(
+                app,
                 NotifyPayload {
                     slot,
                     id: commands::notify_id(),
@@ -436,6 +632,18 @@ fn run_command(app: &AppHandle, body: &str) -> String {
                     duration_ms: cmd.duration_ms.unwrap_or(30_000),
                 },
             );
+            ok()
+        }
+        "removePhone" => {
+            let Some(id) = cmd.phone else { return err("phone required") };
+            if app.state::<CompanionHandle>().remove_phone(id) {
+                ok()
+            } else {
+                err("that phone has already left")
+            }
+        }
+        "removeViewers" => {
+            app.state::<CompanionHandle>().remove_viewers();
             ok()
         }
         _ => err(&format!("unknown action: {}", cmd.action)),
@@ -446,22 +654,18 @@ fn ok() -> String {
     r#"{"ok":true}"#.into()
 }
 fn err(msg: &str) -> String {
-    format!(r#"{{"ok":false,"error":"{msg}"}}"#)
+    serde_json::json!({ "ok": false, "error": msg }).to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::authorized;
+    use super::session_token;
 
-    /// The PIN gate: any path with the right pin= passes; wrong/missing pin
-    /// never does.
     #[test]
-    fn pin_gate() {
-        assert!(authorized("/state?pin=1234", "1234"));
-        assert!(authorized("/cmd?pin=1234&x=1", "1234"));
-        assert!(!authorized("/state?pin=9999", "1234"));
-        assert!(!authorized("/state", "1234"));
-        assert!(!authorized("/state?pin=12345", "1234"), "no prefix matches");
-        assert!(!authorized("/state?in=1234", "1234"), "partial keys rejected");
+    fn reads_only_its_own_cookie() {
+        assert_eq!(session_token("bl_session=abc"), "abc");
+        assert_eq!(session_token("x=1; bl_session=abc; y=2"), "abc");
+        assert_eq!(session_token("xbl_session=abc"), "");
+        assert_eq!(session_token(""), "");
     }
 }

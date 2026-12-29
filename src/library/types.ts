@@ -30,15 +30,17 @@ export interface ContentSummary {
   createdAt: string;
 }
 
+export const BIBLE_VERSIONS = ["KJV", "ASV", "WEB"] as const;
+
 export type SortMode = "title-asc" | "title-desc" | "added-desc" | "added-asc" | "canonical";
 export type Testament = "ot" | "nt" | null;
 
 export const SORT_LABELS: { value: SortMode; label: string }[] = [
-  { value: "title-asc", label: "Title A → Z" },
-  { value: "title-desc", label: "Title Z → A" },
-  { value: "canonical", label: "Canonical order (Genesis → Revelation)" },
-  { value: "added-desc", label: "Date added (newest first)" },
-  { value: "added-asc", label: "Date added (oldest first)" },
+  { value: "title-asc", label: "Title, A to Z" },
+  { value: "title-desc", label: "Title, Z to A" },
+  { value: "canonical", label: "Bible order" },
+  { value: "added-desc", label: "Newest first" },
+  { value: "added-asc", label: "Oldest first" },
 ];
 
 export interface SearchHit {

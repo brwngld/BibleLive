@@ -1,301 +1,156 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  voiceApi,
-  onTranscript,
-  onPartialTranscript,
-  onSuggestion,
-  onAutoShown,
-  onLevel,
-  type UnlistenFn,
-  type Suggestion,
-  type TranscriptEvent,
-  type SuggestionEvent,
-} from "./api";
-import { displayApi } from "../display/api";
-import { ITEM_TYPE_LABELS, type ItemType } from "../library/types";
+import { displayApi, onDisplayUpdate } from "../display/api";
+import Icon from "../Icon";
+import PageError from "../PageError";
+import HeardList from "./HeardList";
+import ListenMode from "./ListenMode";
+import { useSuggestions } from "./useSuggestions";
+import { onLevel, onPartialTranscript, onTranscript, voiceApi, type ModelStatus } from "./api";
+import "./voice.css";
 
-interface TranscriptLine {
-  text: string;
-  at: string;
-}
-
+/**
+ * VOICE: what the microphone hears, word for word, next to the scripture found
+ * in it. Live Service shows the same matches in short during a service.
+ */
 export default function VoicePage() {
-  const [mode, setMode] = useState("assisted");
-  const [listening, setListening] = useState(false);
-  const [model, setModel] = useState<{ exists: boolean; path: string; sizeMb: number | null } | null>(null);
-  const [transcript, setTranscript] = useState<TranscriptLine[]>([]);
-  const [partial, setPartial] = useState<string | null>(null);
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [level, setLevel] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  // Automatic mode: id → { slot, until } while an Undo window is open.
-  const [autoShown, setAutoShown] = useState<
-    Record<string, { slot: number; until: number }>
-  >({});
+  const [listening, setListening] = useState(false);
+  const [model, setModel] = useState<ModelStatus | null>(null);
+  const [level, setLevel] = useState(0);
+  const [lines, setLines] = useState<{ text: string; at: string }[]>([]);
+  /** What is being said right now; the finished line replaces it. */
+  const [partial, setPartial] = useState<string | null>(null);
+  const [slot, setSlot] = useState(1);
+  const feed = useRef<HTMLDivElement>(null);
 
-  const feedRef = useRef<HTMLDivElement>(null);
-
-  const refreshSuggestions = useCallback(() => {
-    voiceApi.suggestions().then(setSuggestions).catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    voiceApi.getMode().then(setMode).catch(console.error);
-    voiceApi.modelStatus().then(setModel).catch(console.error);
-    voiceApi.listeningStatus().then(setListening).catch(console.error);
-    refreshSuggestions();
-
-    let unlisteners: Promise<UnlistenFn>[] = [];
-    unlisteners.push(
-      onTranscript((e: TranscriptEvent) => {
-        setPartial(null); // the final line replaces the live one
-        setTranscript((prev) =>
-          [...prev, { text: e.text, at: new Date().toLocaleTimeString() }].slice(-100),
-        );
-        requestAnimationFrame(() => {
-          feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
-        });
-      }),
-    );
-    unlisteners.push(
-      onPartialTranscript((e: TranscriptEvent) => {
-        setPartial(e.text);
-        requestAnimationFrame(() => {
-          feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight });
-        });
-      }),
-    );
-    unlisteners.push(
-      onSuggestion((e: SuggestionEvent) => {
-        // Live (partial) and verified suggestions for the same verse replace
-        // the pending card instead of stacking duplicates.
-        setSuggestions((prev) => {
-          const rest = prev.filter(
-            (x) =>
-              x.status !== "pending" ||
-              x.itemId !== e.suggestion.itemId ||
-              x.sectionKey !== e.suggestion.sectionKey,
-          );
-          return [e.suggestion, ...rest].slice(0, 40);
-        });
-      }),
-    );
-    unlisteners.push(onLevel((lv) => setLevel(lv)));
-    unlisteners.push(
-      onAutoShown((e) => {
-        const until = Date.now() + e.undoMs;
-        setAutoShown((prev) => ({ ...prev, [e.id]: { slot: e.slot, until } }));
-        setTimeout(() => {
-          setAutoShown((prev) => {
-            const next = { ...prev };
-            delete next[e.id];
-            return next;
-          });
-        }, e.undoMs + 250);
-      }),
-    );
-    let fns: UnlistenFn[] = [];
-    Promise.all(unlisteners).then((f) => {
-      fns = f;
-    });
-    return () => {
-      fns.forEach((f) => f());
-    };
-  }, [refreshSuggestions]);
-
-  async function toggleListening() {
+  const run = useCallback(async (fn: () => Promise<unknown>) => {
     setError(null);
     try {
-      if (listening) {
-        await voiceApi.stop();
-        setListening(false);
-        setLevel(0);
-      } else {
-        await voiceApi.start();
-        setListening(true);
-      }
+      await fn();
     } catch (e) {
       setError(String(e));
     }
-  }
+  }, []);
+  const heard = useSuggestions(run);
 
-  async function changeMode(m: string) {
-    setMode(m);
-    try {
-      await voiceApi.setMode(m);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  useEffect(() => {
+    const loadSlot = () =>
+      run(async () => setSlot((await displayApi.slots()).find((s) => s.active)?.slot ?? 1));
+    loadSlot();
+    run(async () => setModel(await voiceApi.modelStatus()));
+    run(async () => setListening(await voiceApi.listeningStatus()));
+    const subscriptions = [
+      onDisplayUpdate(loadSlot),
+      onLevel(setLevel),
+      onPartialTranscript((e) => setPartial(e.text)),
+      onTranscript((e) => {
+        setPartial(null);
+        const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        setLines((prev) => [...prev, { text: e.text, at }].slice(-100));
+      }),
+    ];
+    return () => subscriptions.forEach((s) => s.then((off) => off()));
+  }, [run]);
 
-  async function undoAutoShow(id: string) {
-    try {
-      await voiceApi.undoAutoShow(id);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  useEffect(() => {
+    feed.current?.scrollTo({ top: feed.current.scrollHeight });
+  }, [lines, partial]);
 
-  async function respond(s: Suggestion, show: boolean) {
-    try {
-      if (show) {
-        // Push onto a display slot (default 1), then mark shown.
-        const isScripture = s.itemId.startsWith("bible-");
-        if (isScripture) {
-          await displayApi.setScripture(1, s.itemId, [s.sectionKey]);
-        } else {
-          await displayApi.setSection(1, s.itemId, s.sectionKey);
-        }
-      }
-      await voiceApi.respond(s.id, show);
-      setSuggestions((prev) =>
-        prev.map((x) =>
-          x.id === s.id ? { ...x, status: show ? "shown" : "ignored" } : x,
-        ),
-      );
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const toggle = () =>
+    run(async () => {
+      await (listening ? voiceApi.stop() : voiceApi.start());
+      setListening(!listening);
+      setLevel(0);
+      setPartial(null);
+    });
 
-  const pending = suggestions.filter((s) => s.status === "pending");
+  const noModel = model !== null && !model.exists;
 
   return (
-    <div className="voice-page">
-      {model && !model.exists && (
-        <div className="warning" style={{ margin: "12px 18px" }}>
-          ⚠ Whisper model not found at <code>{model.path}</code>. Download a
-          model from Settings and place its .bin file in that folder to enable
-          voice features.
+    <div className="page voice">
+      <header className="page-bar">
+        <h1>Voice</h1>
+        <div
+          className="meter"
+          role="meter"
+          aria-label="Microphone level"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(Math.min(100, level * 1500))}
+        >
+          <div
+            className={level > 0.004 ? "heard-level" : ""}
+            style={{ width: `${Math.min(100, level * 1500)}%` }}
+          />
+        </div>
+        <button className={listening ? "" : "primary"} disabled={noModel} onClick={toggle}>
+          <Icon name="mic" /> {listening ? "Stop listening" : "Start listening"}
+        </button>
+      </header>
+      <PageError error={error} onDismiss={() => setError(null)} />
+      {noModel && (
+        <div className="page-error" role="alert">
+          <span>
+            Listening needs a speech model, and none was found. Download one from Settings and save
+            it as {model.path}
+          </span>
         </div>
       )}
 
-      <div className="voice-grid voice-console">
-        {/* ---- Live listening ---- */}
-        <section className="panel">
-          <h3>
-            ● Live Listening{" "}
-            <span className={listening ? "live-dot on" : "live-dot"} />
-          </h3>
-          <div className="mode-row">
-            {[
-              ["manual", "Manual"],
-              ["assisted", "Assisted"],
-              ["automatic", "Automatic"],
-            ].map(([m, label]) => (
-              <button
-                key={m}
-                className={mode === m ? "active" : ""}
-                onClick={() => changeMode(m)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <p className="muted">
-            {mode === "manual" && "Suggestions are queued; you control everything."}
-            {mode === "assisted" &&
-              "Scripture detected is shown here for you to approve."}
-            {mode === "automatic" &&
-              "High-confidence verified matches project automatically to the target display chosen in ⚙ Settings (default: first slot set to AUTO — changeable on the Live page too). UNDO is offered for 10 seconds."}
-          </p>
-          <button
-            className={listening ? "danger" : "primary"}
-            onClick={toggleListening}
-            disabled={!!model && !model.exists}
-          >
-            {listening ? "■ Stop listening" : "▶ Start listening"}
-          </button>
-
-          <h4>Input level</h4>
-          <div className="level-bar live">
-            <div
-              className={"level-fill " + (level > 0.004 ? "good" : "")}
-              style={{ width: `${Math.min(100, level * 1500)}%` }}
-            />
-          </div>
-          <p className="muted">
-            Speak into the microphone — the bar should jump while you talk.
-            If it barely moves, raise the sensitivity in ⚙ Settings.
-          </p>
-
-          <h4>Transcript</h4>
-          <div className="transcript-feed" ref={feedRef}>
-            {transcript.length === 0 && !partial && (
-              <div className="empty">Nothing heard yet.</div>
-            )}
-            {transcript.map((t, i) => (
-              <div key={i} className="transcript-line">
-                <span className="muted">{t.at}</span> {t.text}
-              </div>
-            ))}
-            {partial && (
-              <div className="transcript-line partial">
-                <span className="muted">live</span> {partial}…
-              </div>
-            )}
-          </div>
-        </section>
-
-        {/* ---- Suggestions ---- */}
-        <section className="panel">
-          <h3>📖 Suggestions {pending.length > 0 && `(${pending.length} pending)`}</h3>
-          {suggestions.length === 0 ? (
-            <div className="empty">No suggestions yet.</div>
+      <div className="page-body">
+        <section className="transcript" aria-label="Transcript" ref={feed}>
+          {lines.length === 0 && !partial ? (
+            <p className="stage-note">
+              {listening
+                ? "Listening. If the bar at the top barely moves while someone speaks, raise the sensitivity in Settings."
+                : "What is said appears here once you start listening."}
+            </p>
           ) : (
-            suggestions.map((s) => (
-              <div
-                key={s.id}
-                className={"suggestion " + s.status}
-              >
-                <div className="suggestion-head">
-                  <b>{s.label}</b>
-                  <span className="muted">
-                    {" "}
-                    {Math.round(s.confidence * 100)}% ·{" "}
-                    {s.kind === "reference" ? "reference" : "quote"}
-                  </span>
-                </div>
-                <div className="muted suggestion-src">
-                  {ITEM_TYPE_LABELS[s.itemId.split("-")[0] as ItemType] ??
-                    s.itemId}{" "}
-                  · {s.sectionKey}
-                </div>
-                {s.preview && (
-                  <div className="suggestion-preview">“{s.preview}”</div>
-                )}
-                {autoShown[s.id] && autoShown[s.id].until > Date.now() && (
-                  <div className="auto-shown">
-                    ⚡ shown automatically → Display {autoShown[s.id].slot}
-                    <button
-                      className="danger undo-btn"
-                      onClick={() => undoAutoShow(s.id)}
-                    >
-                      UNDO
-                    </button>
-                  </div>
-                )}
-                {s.status === "pending" ? (
-                  <div className="form-actions">
-                    <button className="primary" onClick={() => respond(s, true)}>
-                      SHOW
-                    </button>
-                    <button onClick={() => respond(s, false)}>IGNORE</button>
-                  </div>
-                ) : (
-                  <div className="muted">({s.status})</div>
-                )}
-              </div>
-            ))
+            <ol>
+              {lines.map((l, i) => (
+                <li key={i}>
+                  <time>{l.at}</time>
+                  {l.text}
+                </li>
+              ))}
+              {partial && (
+                <li className="partial">
+                  <time>Now</time>
+                  {partial}…
+                </li>
+              )}
+            </ol>
           )}
         </section>
-      </div>
 
-      {error && (
-        <div className="error" style={{ margin: "12px 18px" }}>
-          {error}
-        </div>
-      )}
+        <aside className="side">
+          <div className="side-body">
+            <ListenMode run={run} explain />
+            <div className="side-head">
+              <h2>Scripture heard</h2>
+            </div>
+            <HeardList {...heard} slot={slot} run={run} />
+            {heard.pending.length === 0 && heard.undoable.length === 0 && (
+              <p className="hint">Readings and quotes the app recognises appear here.</p>
+            )}
+            {heard.earlier.length > 0 && (
+              <>
+                <div className="side-head">
+                  <h2>Earlier</h2>
+                </div>
+                <ul className="earlier">
+                  {heard.earlier.map((s) => (
+                    <li key={s.id}>
+                      {s.label}
+                      <span className="hint">{s.status === "shown" ? "Shown" : "Ignored"}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

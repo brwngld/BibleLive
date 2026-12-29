@@ -1,5 +1,5 @@
-/** Global (system-wide) shortcuts, shown in the Help menu and on the
- *  Displays page. Registered in src-tauri/src/lib.rs. */
+/** Global (system-wide) shortcuts, shown under Menu → Keyboard
+ *  shortcuts. Registered in src-tauri/src/lib.rs. */
 export const HOTKEYS: [string, string][] = [
   ["Ctrl+Alt+1…5", "Select the active display"],
   ["Ctrl+Alt+→ / ←", "Next / previous verse or stanza on the active display"],

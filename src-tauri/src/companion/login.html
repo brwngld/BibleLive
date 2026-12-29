@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>BibleLive</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center;
+    justify-content: center; padding: 24px; background: #0b1220; color: #e2e8f0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  form { width: 100%; max-width: 320px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p { color: #94a3b8; margin: 0 0 24px; }
+  label { display: block; font-size: 0.9rem; color: #cbd5e1; margin-bottom: 16px; }
+  input {
+    display: block; width: 100%; margin-top: 6px; padding: 12px 14px; font-size: 1.1rem;
+    color: #e2e8f0; background: #0f172a; border: 1px solid #334155; border-radius: 8px;
+  }
+  #pin { font-size: 1.6rem; letter-spacing: 0.3em; text-align: center; }
+  input:focus-visible, button:focus-visible { outline: 2px solid #60a5fa; outline-offset: 2px; }
+  button {
+    width: 100%; padding: 14px; font-size: 1.05rem; font-weight: 600; color: #fff;
+    background: #1d4ed8; border: 0; border-radius: 8px;
+  }
+  button:disabled { opacity: 0.6; }
+  #error { color: #fca5a5; min-height: 1.4em; margin: 12px 0 0; }
+</style>
+</head>
+<body>
+  <form id="form">
+    <h1>BibleLive</h1>
+    <p>Enter the PIN you were given.</p>
+    <label>PIN
+      <input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" required autofocus>
+    </label>
+    <label>Your name (optional)
+      <input id="name" autocomplete="name" maxlength="30">
+    </label>
+    <button id="go">Join</button>
+    <p id="error" role="alert"></p>
+  </form>
+<script>
+const $ = (id) => document.getElementById(id);
+try { $('name').value = localStorage.getItem('bl-name') || ''; } catch {}
+$('form').onsubmit = async (e) => {
+  e.preventDefault();
+  $('go').disabled = true;
+  $('error').textContent = '';
+  const name = $('name').value.trim();
+  try { localStorage.setItem('bl-name', name); } catch {}
+  try {
+    const res = await fetch('/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: $('pin').value, name }),
+    });
+    const data = await res.json();
+    if (data.ok) { location.replace('/'); return; }
+    $('error').textContent = data.error;
+    $('pin').select();
+  } catch {
+    $('error').textContent = 'Cannot reach the church PC. Check that you are on the same Wi-Fi.';
+  }
+  $('go').disabled = false;
+};
+</script>
+</body>
+</html>

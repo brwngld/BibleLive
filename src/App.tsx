@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import "./page.css"; // before the pages, which refine it
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
@@ -6,42 +7,32 @@ import LibraryPage from "./library/LibraryPage";
 import VoicePage from "./voice/VoicePage";
 import DisplaysPage from "./display/DisplaysPage";
 import LivePage from "./live/LivePage";
-import MenuBar, { type MenuAction, type Tab } from "./menu/MenuBar";
-import SettingsPage from "./settings/SettingsPage";
+import Sidebar, { PAGES, type MenuAction, type Tab } from "./menu/Sidebar";
+import SettingsPage, { type SettingsSection } from "./settings/SettingsPage";
 import ShortcutsDialog from "./menu/ShortcutsDialog";
 import { serviceApi } from "./live/api";
 
-const TABS: Tab[] = ["library", "displays", "voice", "live", "settings"];
-
-const TAB_LABELS: Record<Tab, string> = {
-  library: "📚 Library",
-  displays: "🖼 Displays",
-  voice: "🎙 Voice",
-  live: "🎛 Live Service",
-  settings: "⚙ Settings",
-};
-
 export default function App() {
   const [tab, setTab] = useState<Tab>("library");
+  const [section, setSection] = useState<SettingsSection>("sound");
   const [dialog, setDialog] = useState<null | "shortcuts">(null);
-  // Bumped each time File → Import is used; LibraryPage opens its import
-  // dialog on change (works both from another tab and while on Library).
-  const [importRequest, setImportRequest] = useState(0);
+  const [importing, setImporting] = useState(false);
   // Backup/restore: pending restore path awaits confirmation; notice is a
   // transient status message.
   const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Ctrl+1..4 switches pages in the operator window only — display
+  // Ctrl+1..5 switches pages in the operator window only — display
   // outputs are separate windows and never see these keys.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.altKey && !e.shiftKey) {
         const n = Number(e.key);
-        if (n >= 1 && n <= TABS.length) {
+        if (n >= 1 && n <= PAGES.length) {
           e.preventDefault();
-          setTab(TABS[n - 1]);
+          setImporting(false);
+          setTab(PAGES[n - 1].tab);
         }
       }
     };
@@ -52,24 +43,19 @@ export default function App() {
   function onMenuAction(a: MenuAction) {
     switch (a.kind) {
       case "go":
+        setImporting(false);
         setTab(a.tab);
+        if (a.section) setSection(a.section);
         break;
       case "import":
         setTab("library");
-        setImportRequest((r) => r + 1);
-        break;
-      case "manageProfiles":
-        setTab("displays");
+        setImporting(true);
         break;
       case "applyProfile":
-        invoke("apply_display_profile", { name: a.name }).catch(console.error);
+        invoke("apply_display_profile", { name: a.name }).catch((e) => setNotice(String(e)));
         break;
       case "blankAll":
-        serviceApi.blankAll(a.blank).catch(console.error);
-        break;
-      case "micTest":
-      case "diagnostics":
-        setTab("settings"); // the audio tools live in Settings now
+        serviceApi.blankAll(a.blank).catch((e) => setNotice(String(e)));
         break;
       case "openDataFolder":
         invoke("open_data_folder").catch(console.error);
@@ -115,33 +101,17 @@ export default function App() {
 
   return (
     <div className="app">
-      <nav className="top-nav">
-        <div className="nav-row nav-row-menus">
-          <div className="brand">
-            <span className="brand-mark">B</span> BibleLive
-          </div>
-          <MenuBar onAction={onMenuAction} />
-        </div>
-        <div className="nav-row nav-row-tabs">
-          <div className="nav-tabs">
-            {TABS.map((t) => (
-              <button key={t} className={tab === t ? "active" : ""} onClick={() => setTab(t)}>
-                {TAB_LABELS[t]}
-              </button>
-            ))}
-          </div>
-        </div>
-      </nav>
+      <Sidebar tab={tab} onAction={onMenuAction} />
 
       <main className="app-main">
         {tab === "library" ? (
-          <LibraryPage autoOpenImport={importRequest} />
+          <LibraryPage importing={importing} onImporting={setImporting} />
         ) : tab === "displays" ? (
           <DisplaysPage />
         ) : tab === "voice" ? (
           <VoicePage />
         ) : tab === "settings" ? (
-          <SettingsPage />
+          <SettingsPage section={section} onAction={onMenuAction} />
         ) : (
           <LivePage />
         )}
@@ -186,7 +156,7 @@ export default function App() {
       {notice && (
         <div className="notice-bar" role="status">
           <span>{notice}</span>
-          <button onClick={() => setNotice(null)}>✕</button>
+          <button onClick={() => setNotice(null)}>Close</button>
         </div>
       )}
     </div>

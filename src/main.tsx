@@ -1,9 +1,9 @@
+import "./styles.css"; // first: page styles build on it
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import OutputWindow from "./display/OutputWindow";
-import "./styles.css";
 
 // Display output windows are separate webviews labeled "display-1"…"display-5";
 // everything else is the main operator window.

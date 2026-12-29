@@ -1,119 +1,141 @@
 import { useCallback, useEffect, useState } from "react";
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   displayApi,
   onDisplayUpdate,
-  FONT_OPTIONS,
-  THEME_PRESETS,
   type DisplayProfile,
   type MonitorInfo,
-  type SlotStyle,
   type SlotView,
-  type ThemeTemplate,
 } from "./api";
-import * as lib from "../library/api";
-import { HOTKEYS } from "../hotkeys";
-import type { ContentItem, ContentSummary, SearchHit } from "../library/types";
+import DeleteButton from "../DeleteButton";
+import PageError from "../PageError";
+import Icon from "../Icon";
+import Popover from "../Popover";
+import ContentPicker, { type PickerKind } from "./ContentPicker";
+import LookPanel from "./LookPanel";
+import StagePreview, { isEmpty, slotLabel } from "./StagePreview";
+import "./displays.css";
 
+type Side = "show" | "screen" | "look";
+type Run = (fn: () => Promise<unknown>) => Promise<void>;
+
+const MODES = [
+  ["auto", "Auto", "Automatic listening may change this display."],
+  ["manual", "Manual", "Only you change this display."],
+  ["lock", "Lock", "Keeps what it shows, whatever is heard."],
+] as const;
+
+function status(v: SlotView) {
+  if (v.degraded) return "Monitor missing";
+  if (!v.windowOpen) return "Closed";
+  return v.blank || isEmpty(v) ? "Open, blank" : "On screen";
+}
+
+/**
+ * DISPLAYS — setting up the five outputs. Every display is previewed on the
+ * left; the side panel holds the settings of the one selected. Selecting is
+ * local: it does not change the active display, which hotkeys, Live Service
+ * and viewers' phones follow.
+ */
 export default function DisplaysPage() {
   const [slots, setSlots] = useState<SlotView[]>([]);
   const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
-  const [profiles, setProfiles] = useState<DisplayProfile[]>([]);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [side, setSide] = useState<Side>("show");
+  const [picker, setPicker] = useState<PickerKind | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [newProfileName, setNewProfileName] = useState("");
-  const [picker, setPicker] = useState<
-    { slot: number; kind: "scripture" | "lyrics" | "slide" } | null
-  >(null);
 
   const refresh = useCallback(() => {
-    displayApi.slots().then(setSlots).catch(console.error);
-    displayApi.monitors().then(setMonitors).catch(console.error);
-    displayApi.profiles().then(setProfiles).catch(console.error);
+    const fail = (e: unknown) => setError(String(e));
+    displayApi.slots().then(setSlots).catch(fail);
+    displayApi.monitors().then(setMonitors).catch(fail);
   }, []);
 
   useEffect(() => {
     refresh();
-    let un: (() => void) | undefined;
-    onDisplayUpdate(() => refresh()).then((u) => (un = u));
-    return () => un?.();
+    const sub = onDisplayUpdate(refresh);
+    return () => {
+      sub.then((off) => off());
+    };
   }, [refresh]);
 
-  async function act(fn: () => Promise<unknown>) {
-    setError(null);
-    try {
-      await fn();
-      refresh();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const run: Run = useCallback(
+    async (fn) => {
+      setError(null);
+      try {
+        await fn();
+        refresh();
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [refresh],
+  );
+
+  const view =
+    slots.find((s) => s.slot === selected) ?? slots.find((s) => s.active) ?? slots[0];
 
   return (
-    <div className="displays-page">
-      <div className="displays-toolbar">
-        <div className="profiles-row">
-          <b>Profiles:</b>
-          {profiles.length === 0 && <span className="muted"> none saved</span>}
-          {profiles.map((p) => (
-            <span key={p.name} className="profile-chip">
-              <button onClick={() => act(() => displayApi.applyProfile(p.name))}>
-                {p.name}
-              </button>
-              <button
-                className="chip-x"
-                title="Delete profile"
-                onClick={() => act(() => displayApi.deleteProfile(p.name))}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-          <input
-            className="profile-name"
-            placeholder="New profile name…"
-            value={newProfileName}
-            onChange={(e) => setNewProfileName(e.currentTarget.value)}
-          />
-          <button
-            disabled={!newProfileName.trim()}
-            onClick={() =>
-              act(async () => {
-                await displayApi.saveProfile(newProfileName.trim());
-                setNewProfileName("");
-              })
-            }
-          >
-            Save current layout
-          </button>
-        </div>
-        <div className="hotkey-legend">
-          <b>⌨ Hotkeys (work system-wide):</b>
-          {HOTKEYS.map(([k, d]) => (
-            <span key={k} className="hotkey-item">
-              <code>{k}</code> {d}
-            </span>
+    <div className="page displays">
+      <header className="page-bar">
+        <h1>Displays</h1>
+        <Layouts run={run} />
+      </header>
+
+      <PageError error={error} onDismiss={() => setError(null)} />
+
+      <div className="page-body">
+        <div className="display-grid">
+          {slots.map((s) => (
+            <DisplayCard
+              key={s.slot}
+              view={s}
+              monitors={monitors}
+              selected={s === view}
+              onSelect={() => setSelected(s.slot)}
+              run={run}
+            />
           ))}
         </div>
+
+        {view && (
+          <aside className="side" aria-label={`Display ${view.slot} settings`}>
+            <div className="side-title">
+              <h2>Display {view.slot}</h2>
+              {view.active ? (
+                <span className="live-text">Active</span>
+              ) : (
+                <button onClick={() => run(() => displayApi.setActive(view.slot))}>
+                  Make active
+                </button>
+              )}
+            </div>
+            <div className="side-tabs" role="group" aria-label="Settings">
+              {(
+                [
+                  ["show", "Show"],
+                  ["screen", "Screen"],
+                  ["look", "Look"],
+                ] as [Side, string][]
+              ).map(([id, label]) => (
+                <button key={id} aria-pressed={side === id} onClick={() => setSide(id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="side-body">
+              {side === "show" && <ShowPanel view={view} run={run} onPick={setPicker} />}
+              {side === "screen" && <ScreenPanel view={view} monitors={monitors} run={run} />}
+              {side === "look" && <LookPanel key={view.slot} view={view} run={run} />}
+            </div>
+          </aside>
+        )}
       </div>
 
-      <div className="slot-grid">
-        {slots.map((s) => (
-          <SlotCard
-            key={s.slot}
-            view={s}
-            monitors={monitors}
-            onChanged={refresh}
-            onError={setError}
-            openPicker={(kind) => setPicker({ slot: s.slot, kind })}
-          />
-        ))}
-      </div>
-
-      {picker && (
-        <ContentPickerDialog
-          kind={picker.kind}
-          slot={picker.slot}
+      {picker && view && (
+        <ContentPicker
+          kind={picker}
+          slot={view.slot}
           onClose={() => setPicker(null)}
           onPicked={() => {
             setPicker(null);
@@ -121,141 +143,185 @@ export default function DisplaysPage() {
           }}
         />
       )}
-
-      {error && <div className="error" style={{ margin: "12px 18px" }}>{error}</div>}
     </div>
   );
 }
 
-function SlotCard({
+/** Saved monitor and control choices for all five displays. */
+function Layouts({ run }: { run: Run }) {
+  const [layouts, setLayouts] = useState<DisplayProfile[]>([]);
+  const [name, setName] = useState("");
+  const load = () => displayApi.profiles().then(setLayouts);
+
+  return (
+    <Popover className="layouts" label="Saved layouts" onOpen={() => run(load)}>
+      {(close) => (
+        <>
+          <p className="hint">
+            A layout remembers each display’s monitor and whether it is on Auto, Manual or Lock.
+          </p>
+          {layouts.map((l) => (
+            <div key={l.name} className="layout-row">
+              <span>{l.name}</span>
+              <button
+                onClick={() => {
+                  close();
+                  run(() => displayApi.applyProfile(l.name));
+                }}
+              >
+                Use
+              </button>
+              <DeleteButton
+                onDelete={() => run(() => displayApi.deleteProfile(l.name).then(load))}
+              />
+            </div>
+          ))}
+          <form
+            className="row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim())
+                run(async () => {
+                  await displayApi.saveProfile(name.trim());
+                  setName("");
+                  await load();
+                });
+            }}
+          >
+            <input
+              aria-label="Layout name"
+              placeholder="Name this layout"
+              value={name}
+              onChange={(e) => setName(e.currentTarget.value)}
+            />
+            <button disabled={!name.trim()}>Save</button>
+          </form>
+        </>
+      )}
+    </Popover>
+  );
+}
+
+function DisplayCard({
   view,
   monitors,
-  onChanged,
-  onError,
-  openPicker,
+  selected,
+  onSelect,
+  run,
 }: {
   view: SlotView;
   monitors: MonitorInfo[];
-  onChanged: () => void;
-  onError: (e: string) => void;
-  openPicker: (kind: "scripture" | "lyrics" | "slide") => void;
+  selected: boolean;
+  onSelect: () => void;
+  run: Run;
 }) {
-  const c = view.content;
-  const [style, setStyle] = useState<SlotStyle>(c.style);
-  const [showStyle, setShowStyle] = useState(false);
-  // Saved theme templates (fetched when the style panel opens).
-  const [templates, setTemplates] = useState<ThemeTemplate[]>([]);
-  const [tplName, setTplName] = useState("");
-  const [tplSel, setTplSel] = useState("");
+  const [opening, setOpening] = useState(false);
+  const { slot } = view;
+  const monitor =
+    monitors.find((m) => m.name === view.monitor) ?? monitors.find((m) => m.isPrimary);
+  const empty = isEmpty(view);
+  const onScreen = view.windowOpen && !view.blank && !empty;
 
-  useEffect(() => setStyle(c.style), [c.style]);
-
-  useEffect(() => {
-    if (showStyle) {
-      displayApi.templates().then(setTemplates).catch(() => setTemplates([]));
-    }
-  }, [showStyle]);
-
-  function refreshTemplates() {
-    displayApi.templates().then(setTemplates).catch(() => setTemplates([]));
+  async function toggleOutput() {
+    onSelect();
+    setOpening(true);
+    await run(() => (view.windowOpen ? displayApi.closeOutput(slot) : displayApi.openOutput(slot)));
+    setOpening(false);
   }
-
-  async function saveTemplate() {
-    const name = tplName.trim();
-    if (!name) {
-      onError("Give the template a name first.");
-      return;
-    }
-    await act(async () => {
-      await displayApi.saveTemplate(name, style);
-      setTplName("");
-      refreshTemplates();
-    });
-  }
-
-  async function applyTemplate(name: string) {
-    const tpl = templates.find((t) => t.name === name);
-    if (!tpl) return;
-    updateStyle(tpl.style);
-  }
-
-  async function deleteTemplate(name: string) {
-    await act(async () => {
-      await displayApi.deleteTemplate(name);
-      refreshTemplates();
-    });
-  }
-
-  async function act(fn: () => Promise<unknown>) {
-    try {
-      await fn();
-      onChanged();
-    } catch (e) {
-      onError(String(e));
-    }
-  }
-
-  function updateStyle(patch: Partial<SlotStyle>) {
-    const next = { ...style, ...patch };
-    setStyle(next);
-    act(() => displayApi.setStyle(view.slot, next));
-  }
-
-  // Mini preview scale: font_size vw on a ~1920px-wide output → px in a
-  // preview box of PREVIEW_W px.
-  const PREVIEW_W = 300;
-  const px = (vw: number) => `${Math.max(6, (vw / 100) * PREVIEW_W)}px`;
 
   return (
-    <div
-      className={
-        "slot-card" +
-        (view.windowOpen ? " open" : "") +
-        (view.degraded ? " degraded" : "") +
-        (view.active ? " active-slot" : "")
-      }
-    >
-      <div className="slot-head">
-        <b>
-          Display {view.slot} {view.active && <span className="active-star">★ active</span>}
-        </b>
-        <span className="slot-status">
-          {view.windowOpen ? "● live" : "○ closed"}
-          {view.degraded ? " · ⚠ monitor missing" : ""}
+    <section className={"display-card" + (selected ? " selected" : "")}>
+      <button className="card-select" aria-pressed={selected} onClick={onSelect}>
+        <span className="card-head">
+          <b>{slot}</b>
+          <span className="card-label">{slotLabel(view)}</span>
+          <span className={onScreen ? "live-text" : view.degraded ? "warn-text" : "hint"}>
+            {view.active ? `Active, ${status(view).toLowerCase()}` : status(view)}
+          </span>
         </span>
-      </div>
-
-      <button
-        className="set-active-btn"
-        onClick={() => act(() => displayApi.setActive(view.slot))}
-        title="Hotkeys (Ctrl+Alt+←/→/B) act on the active display"
-      >
-        {view.active ? "★ Hotkey target" : "Set as hotkey target"}
+        <StagePreview view={view} aspect={monitor ? monitor.width / monitor.height : 16 / 9} />
       </button>
-
-      <label className="slot-row">
-        Target monitor
-        <select
-          value={view.monitor ?? ""}
-          onChange={(e) => act(() => displayApi.setMonitor(view.slot, e.currentTarget.value || null))}
+      <div className="card-controls">
+        <button
+          className={selected && !view.windowOpen ? "primary" : ""}
+          disabled={opening}
+          onClick={toggleOutput}
         >
-          <option value="">Primary</option>
-          {monitors.map((m) => (
-            <option key={m.name} value={m.name}>
-              {m.name} {m.isPrimary ? "(primary)" : ""} · {m.width}×{m.height}
-            </option>
-          ))}
-        </select>
-      </label>
+          {view.windowOpen ? "Close output" : opening ? "Opening…" : "Open output"}
+        </button>
+        <button
+          aria-label={`Previous on display ${slot}`}
+          title="Previous"
+          disabled={view.blank || empty}
+          onClick={() => run(() => displayApi.step(slot, -1))}
+        >
+          <Icon name="prev" />
+        </button>
+        <button
+          aria-label={`Next on display ${slot}`}
+          title="Next"
+          disabled={!view.content.hasNext}
+          onClick={() => run(() => displayApi.step(slot, 1))}
+        >
+          <Icon name="next" />
+        </button>
+        <button
+          aria-label={`${view.blank ? "Bring back" : "Blank"} display ${slot}`}
+          title={view.blank ? "Bring back" : "Blank"}
+          aria-pressed={view.blank}
+          onClick={() => run(() => displayApi.setBlank(slot, !view.blank))}
+        >
+          <Icon name="blank" />
+        </button>
+      </div>
+    </section>
+  );
+}
 
-      <label
-        className="slot-row"
-        title="Show the same scripture in a second Bible version, side by side"
-      >
-        ⧉ Second version
+function ShowPanel({
+  view,
+  run,
+  onPick,
+}: {
+  view: SlotView;
+  run: Run;
+  onPick: (kind: PickerKind) => void;
+}) {
+  const pickMedia = () =>
+    run(async () => {
+      const path = await open({
+        multiple: false,
+        filters: [
+          {
+            name: "Media",
+            extensions: ["png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mov"],
+          },
+        ],
+      });
+      if (typeof path !== "string") return;
+      const isVideo = /\.(mp4|webm|mov)$/i.test(path);
+      await displayApi.setMedia(view.slot, {
+        title: path.split(/[\\/]/).pop(),
+        [isVideo ? "videoPath" : "imagePath"]: path,
+      });
+    });
+
+  return (
+    <div className="fields">
+      <div className="pick-grid">
+        <button onClick={() => onPick("scripture")}>Scripture…</button>
+        <button onClick={() => onPick("lyrics")}>Song or hymn…</button>
+        <button onClick={() => onPick("slide")}>Slide…</button>
+        <button onClick={pickMedia}>Picture or video…</button>
+      </div>
+      <label>
+        Second Bible version, side by side
         <select
           value={view.pairVersion ?? ""}
-          onChange={(e) => act(() => displayApi.setPair(view.slot, e.currentTarget.value || null))}
+          onChange={(e) => {
+            const version = e.currentTarget.value || null;
+            run(() => displayApi.setPair(view.slot, version));
+          }}
         >
           <option value="">Off</option>
           <option value="kjv">KJV</option>
@@ -263,654 +329,91 @@ function SlotCard({
           <option value="web">WEB</option>
         </select>
       </label>
-
-      <label
-        className="slot-row"
-        title="Step through the passage automatically — stops at the end and on blank"
-      >
-        ⏱ Auto-advance
+      <label>
+        Move to the next verse by itself
         <select
           value={String(view.autoAdvanceMs ?? 0)}
-          onChange={(e) =>
-            act(() => displayApi.setAutoAdvance(view.slot, Number(e.currentTarget.value) / 1000))
-          }
+          onChange={(e) => {
+            const seconds = Number(e.currentTarget.value) / 1000;
+            run(() => displayApi.setAutoAdvance(view.slot, seconds));
+          }}
         >
           <option value="0">Off</option>
-          <option value="5000">Every 5 s</option>
-          <option value="10000">Every 10 s</option>
-          <option value="15000">Every 15 s</option>
-          <option value="30000">Every 30 s</option>
+          <option value="5000">Every 5 seconds</option>
+          <option value="10000">Every 10 seconds</option>
+          <option value="15000">Every 15 seconds</option>
+          <option value="30000">Every 30 seconds</option>
         </select>
+        <span className="hint">
+          Runs while the output is open. Stops when blank or at the end of the passage.
+        </span>
       </label>
-
-      <div className="mode-row">
-        {(["auto", "manual", "lock"] as const).map((m) => (
-          <button
-            key={m}
-            className={view.mode === m ? "active" : ""}
-            onClick={() => act(() => displayApi.setMode(view.slot, m))}
-            title={
-              m === "auto"
-                ? "AI/content suggestions may target this slot"
-                : m === "manual"
-                  ? "Only the operator changes this slot"
-                  : "Content stays put regardless of AI detection"
-            }
-          >
-            {m.toUpperCase()}
-          </button>
-        ))}
-        <button
-          className={view.windowOpen ? "" : "primary"}
-          onClick={() =>
-            act(() =>
-              view.windowOpen
-                ? displayApi.closeOutput(view.slot)
-                : displayApi.openOutput(view.slot),
-            )
-          }
-        >
-          {view.windowOpen ? "◼ Close output" : "▶ Open output"}
-        </button>
-        {view.windowOpen && (
-          <button
-            title="Move this output to the next connected screen"
-            onClick={() => act(() => displayApi.moveToNextMonitor(view.slot))}
-          >
-            ⇄
-          </button>
-        )}
-      </div>
-
-      {/* Live preview — exactly what the output shows, scaled down */}
-      <div
-        className="slot-preview"
-        style={{
-          backgroundColor: c.kind === "blank" || view.blank ? "#000" : style.bgColor,
-          backgroundImage:
-            c.kind !== "blank" && !view.blank && c.kind !== "image" && style.bgImage
-              ? `url("${convertFileSrc(style.bgImage)}")`
-              : undefined,
-          backgroundSize: "cover",
-          backgroundPosition: "center",
-        }}
-      >
-        {c.kind === "blank" || view.blank ? (
-          <span className="muted preview-empty">blank</span>
-        ) : c.kind === "image" && c.imagePath ? (
-          <span className="muted">🖼 {c.title}</span>
-        ) : c.kind === "video" && c.videoPath ? (
-          <span className="muted">🎬 {c.title}</span>
-        ) : c.pair ? (
-          <div
-            className="preview-inner preview-pair"
-            style={{
-              fontFamily: style.fontFamily,
-              color: style.textColor,
-              fontSize: px(style.fontSize * 0.8),
-              textAlign: "left",
-              textShadow: (style.textShadow ?? true) ? "0 1px 4px rgba(0,0,0,0.8)" : "none",
-            }}
-          >
-            <div className="preview-col">
-              <div>{c.lines[0] ?? ""}</div>
-              <div className="preview-pair-tag">{c.version ?? ""}</div>
-            </div>
-            <div className="preview-col">
-              <div>{c.pair.lines[0] ?? ""}</div>
-              <div className="preview-pair-tag">{c.pair.version}</div>
-            </div>
-            <div className="preview-label" style={{ fontSize: px(style.fontSize * 0.5) }}>
-              {c.label}
-            </div>
-          </div>
-        ) : (
-          <div
-            className="preview-inner"
-            style={{
-              fontFamily: style.fontFamily,
-              color: style.textColor,
-              fontSize: px(c.kind === "lyrics" ? style.fontSize * 0.72 : style.fontSize),
-              textAlign: style.align === "left" ? "left" : "center",
-              textShadow: (style.textShadow ?? true) ? "0 1px 4px rgba(0,0,0,0.8)" : "none",
-            }}
-          >
-            <div>{c.lines[0] ?? ""}</div>
-            {c.lines.length > 1 && (
-              <div className="preview-more">…</div>
-            )}
-            <div className="preview-label" style={{ fontSize: px(style.fontSize * 0.5) }}>
-              {c.label}
-            </div>
-          </div>
-        )}
-        {c.page && c.kind !== "blank" && !view.blank && (
-          <span className="preview-page">{c.page}</span>
-        )}
-      </div>
-
-      <div className="slot-controls compact">
-        <button onClick={() => act(() => displayApi.step(view.slot, -1))}>◀</button>
-        <button onClick={() => act(() => displayApi.step(view.slot, 1))}>▶</button>
-        <button onClick={() => act(() => displayApi.setBlank(view.slot, !view.blank))}>
-          {view.blank ? "Unblank" : "Blank"}
-        </button>
-        <button onClick={() => act(() => displayApi.setBlank(view.slot, true))}>⬛</button>
-        <button onClick={() => setShowStyle(!showStyle)}>
-          🔠 {showStyle ? "▲" : "▼"}
-        </button>
-      </div>
-
-      <div className="slot-controls compact">
-        <button onClick={() => openPicker("scripture")}>📖 Scripture…</button>
-        <button onClick={() => openPicker("lyrics")}>🎵 Lyrics…</button>
-        <button onClick={() => openPicker("slide")}>📝 Slide…</button>
-        <button
-          onClick={() =>
-            act(async () => {
-              const path = await open({
-                multiple: false,
-                filters: [{ name: "Media", extensions: ["png", "jpg", "jpeg", "gif", "webp", "mp4", "webm", "mov"] }],
-              });
-              if (typeof path === "string") {
-                const isVideo = /\.(mp4|webm|mov)$/i.test(path);
-                await displayApi.setMedia(view.slot, {
-                  title: path.split(/[\\/]/).pop(),
-                  imagePath: isVideo ? undefined : path,
-                  videoPath: isVideo ? path : undefined,
-                });
-              }
-            })
-          }
-        >
-          🖼 Media…
-        </button>
-      </div>
-
-      {showStyle && (
-        <div className="style-panel">
-          <div className="tpl-row">
-            <input
-              className="tpl-name"
-              value={tplName}
-              onChange={(e) => setTplName(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && saveTemplate()}
-              placeholder="Save this look as…"
-              title="Name a template from this display's current style"
-            />
-            <button onClick={saveTemplate} title="Save the current style as a template">
-              💾
-            </button>
-          </div>
-          {templates.length > 0 && (
-            <div className="tpl-row">
-              <select value={tplSel} onChange={(e) => setTplSel(e.currentTarget.value)}>
-                <option value="">Choose template…</option>
-                {templates.map((t) => (
-                  <option key={t.name} value={t.name}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                disabled={!tplSel}
-                title="Apply this template to this display"
-                onClick={() => {
-                  applyTemplate(tplSel);
-                  setTplSel("");
-                }}
-              >
-                Apply
-              </button>
-              <button
-                className="danger"
-                disabled={!tplSel}
-                title="Delete this template"
-                onClick={() => {
-                  deleteTemplate(tplSel);
-                  setTplSel("");
-                }}
-              >
-                ✕
-              </button>
-            </div>
-          )}
-          <div className="style-presets">
-            {THEME_PRESETS.map((p) => (
-              <button
-                key={p.name}
-                title={p.hint}
-                onClick={() => updateStyle(p.style)}
-              >
-                {p.name}
-              </button>
-            ))}
-          </div>
-          <label>
-            Font
-            <select
-              value={style.fontFamily}
-              onChange={(e) => updateStyle({ fontFamily: e.currentTarget.value })}
-            >
-              {FONT_OPTIONS.map((f) => (
-                <option key={f.value} value={f.value}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Text size ({style.fontSize.toFixed(1)}vw)
-            <input
-              type="range"
-              min="3"
-              max="12"
-              step="0.5"
-              value={style.fontSize}
-              onChange={(e) => updateStyle({ fontSize: Number(e.currentTarget.value) })}
-            />
-          </label>
-          <div className="color-row">
-            <label>
-              Text
-              <input
-                type="color"
-                value={style.textColor}
-                onChange={(e) => updateStyle({ textColor: e.currentTarget.value })}
-              />
-            </label>
-            <label>
-              Background
-              <input
-                type="color"
-                value={style.bgColor}
-                onChange={(e) => updateStyle({ bgColor: e.currentTarget.value })}
-              />
-            </label>
-          </div>
-          <div className="color-row">
-            <label>
-              Alignment
-              <select
-                value={style.align ?? "center"}
-                onChange={(e) =>
-                  updateStyle({ align: e.currentTarget.value as "center" | "left" })
-                }
-              >
-                <option value="center">Centered</option>
-                <option value="left">Left</option>
-              </select>
-            </label>
-            <label>
-              Transition
-              <select
-                value={style.transition ?? "none"}
-                onChange={(e) =>
-                  updateStyle({
-                    transition: e.currentTarget.value as "none" | "fade" | "slide",
-                  })
-                }
-              >
-                <option value="none">None — instant</option>
-                <option value="fade">Fade</option>
-                <option value="slide">Slide in</option>
-              </select>
-            </label>
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={style.textShadow ?? true}
-                onChange={(e) => updateStyle({ textShadow: e.currentTarget.checked })}
-              />
-              Text shadow
-            </label>
-          </div>
-          <div className="bg-image-row">
-            <button
-              onClick={() =>
-                act(async () => {
-                  const path = await open({
-                    multiple: false,
-                    filters: [
-                      {
-                        name: "Background image",
-                        extensions: ["png", "jpg", "jpeg", "webp", "bmp"],
-                      },
-                    ],
-                  });
-                  if (typeof path === "string") {
-                    updateStyle({ bgImage: path });
-                  }
-                })
-              }
-            >
-              🖼 Background image…
-            </button>
-            {style.bgImage ? (
-              <>
-                <span className="muted bg-image-name" title={style.bgImage}>
-                  {style.bgImage.split(/[\\/]/).pop()}
-                </span>
-                <button onClick={() => updateStyle({ bgImage: null })}>✕ Clear</button>
-              </>
-            ) : (
-              <span className="muted">none — solid color</span>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
 
-/** Search the library and put a verse/stanza on a slot. */
-function ContentPickerDialog({
-  kind,
-  slot,
-  onClose,
-  onPicked,
+function ScreenPanel({
+  view,
+  monitors,
+  run,
 }: {
-  kind: "scripture" | "lyrics" | "slide";
-  slot: number;
-  onClose: () => void;
-  onPicked: () => void;
+  view: SlotView;
+  monitors: MonitorInfo[];
+  run: Run;
 }) {
-  const [tab, setTab] = useState<"search" | "browse">("browse");
-  const [query, setQuery] = useState("");
-  const [items, setItems] = useState<ContentSummary[]>([]);
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [selected, setSelected] = useState<ContentSummary | null>(null);
-  const [detail, setDetail] = useState<{ key: string; label: string }[]>([]);
-
-  // Browse state (scripture): version → book → chapter → verse.
-  const [allBooks, setAllBooks] = useState<ContentSummary[]>([]);
-  const [browseVersion, setBrowseVersion] = useState("KJV");
-  const [browseBookId, setBrowseBookId] = useState<string | null>(null);
-  const [browseBook, setBrowseBook] = useState<ContentItem | null>(null);
-  const [browseChapter, setBrowseChapter] = useState(1);
-  const [browseVerse, setBrowseVerse] = useState(1);
-  const [browseVerseTo, setBrowseVerseTo] = useState(1);
-
-  useEffect(() => {
-    if (kind === "lyrics") {
-      lib.listContent({ itemType: "hymn" }).then((r) => {
-        setItems(r);
-        lib.listContent({ itemType: "song" }).then((s) => setItems((prev) => [...prev, ...s]));
-      });
-    } else if (kind === "slide") {
-      lib.listContent({ itemType: "slide" }).then(setItems);
-    } else {
-      lib
-        .listContent({ itemType: "bible", sort: "canonical" })
-        .then((r) => {
-          setAllBooks(r);
-          const first = r.find((b) => b.title.endsWith("(KJV)")) ?? r[0];
-          if (first) setBrowseBookId(first.id);
-        })
-        .catch(console.error);
-    }
-  }, [kind]);
-
-  // Load the chosen book to populate chapters/verses.
-  useEffect(() => {
-    if (kind !== "scripture" || !browseBookId) return;
-    lib.getContent(browseBookId).then((b) => {
-      setBrowseBook(b);
-      setBrowseChapter(1);
-      setBrowseVerse(1);
-      setBrowseVerseTo(1);
-    }).catch(console.error);
-  }, [browseBookId, kind]);
-
-  const bookChapters: string[][] = browseBook?.body.chapters ?? [];
-  const bookVersions = Array.from(
-    new Set(allBooks.map((b) => (b.title.match(/\(([^)]+)\)$/)?.[1] ?? "KJV"))),
-  );
-  const booksOfVersion = allBooks.filter((b) =>
-    b.title.endsWith(`(${browseVersion})`),
-  );
-  const browseItem = (() => {
-    if (!browseBook) return null;
-    const base = browseBook.id.replace(/^bible-[a-z0-9]+-/, "");
-    return { slug: base, key: `bible-${browseVersion.toLowerCase()}-${base}` };
-  })();
-
-  async function showBrowseVerse() {
-    if (!browseItem) return;
-    try {
-      // Range: every verse key from the picked verse to the "to" verse
-      // (backend walks the chapter, starting at the first key).
-      const keys: string[] = [];
-      const end = Math.max(browseVerse, browseVerseTo);
-      for (let v = browseVerse; v <= end; v++) {
-        keys.push(`${browseItem.slug}.${browseChapter}.${v}`);
-      }
-      await displayApi.setScripture(slot, browseItem.key, keys);
-      onPicked();
-    } catch (e) {
-      alert(String(e));
-    }
-  }
-
-  async function runSearch() {
-    if (kind === "scripture") {
-      // Direct reference or quote — search handles both.
-      const results = await lib.searchContent(query);
-      setHits(results.filter((h) => h.itemType === "bible"));
-    } else {
-      const results = await lib.searchContent(query);
-      const types = kind === "slide" ? ["slide"] : ["hymn", "song"];
-      setHits(results.filter((h) => types.includes(h.itemType)));
-      setItems(items.filter((i) => i.title.toLowerCase().includes(query.toLowerCase())));
-    }
-  }
-
-  async function selectItem(item: ContentSummary) {
-    setSelected(item);
-    const full = await lib.getContent(item.id);
-    const sections =
-      full.itemType === "bible"
-        ? null // scripture picker selects verses from search hits
-        : (full.body.sections ?? []).map((s, i) => {
-            const label = s.label || `Section ${i + 1}`;
-            return { key: `${slugify(label)}-${i + 1}`, label };
-          });
-    setDetail(sections ?? []);
-  }
-
-  async function choose(hit?: SearchHit, sectionKey?: string) {
-    try {
-      if (kind === "scripture" && hit) {
-        await displayApi.setScripture(slot, hit.itemId, [hit.sectionKey]);
-      } else if (selected && sectionKey) {
-        await displayApi.setSection(slot, selected.id, sectionKey);
-      }
-      onPicked();
-    } catch (e) {
-      alert(String(e));
-    }
-  }
-
-  function slugify(s: string) {
-    return s
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean)
-      .join("-");
-  }
-
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>
-          {kind === "scripture" ? "📖 Scripture" : kind === "lyrics" ? "🎵 Lyrics" : "📝 Slides"} →
-          Display {slot}
-        </h2>
-        {kind === "scripture" && (
-          <div className="type-tabs">
-            <button className={tab === "browse" ? "active" : ""} onClick={() => setTab("browse")}>
-              Browse by reference
-            </button>
-            <button className={tab === "search" ? "active" : ""} onClick={() => setTab("search")}>
-              Search
-            </button>
-          </div>
+    <div className="fields">
+      <label>
+        Monitor or projector
+        <select
+          value={view.monitor ?? ""}
+          onChange={(e) => {
+            const name = e.currentTarget.value || null;
+            run(() => displayApi.setMonitor(view.slot, name));
+          }}
+        >
+          <option value="">Main screen</option>
+          {view.monitor && !monitors.some((m) => m.name === view.monitor) && (
+            <option value={view.monitor}>{view.monitor} (not connected)</option>
+          )}
+          {monitors.map((m) => (
+            <option key={m.name} value={m.name}>
+              {m.name} {m.isPrimary ? "(main)" : ""} {m.width}×{m.height}
+            </option>
+          ))}
+        </select>
+        {monitors.length === 1 && (
+          <span className="hint">
+            Only one screen is connected. Opening the output covers this window; press Esc to close
+            it.
+          </span>
         )}
-
-        {kind === "scripture" && tab === "browse" ? (
-          <div className="browse-picker">
-            <div className="field-row">
-              <label>
-                Version
-                <select
-                  value={browseVersion}
-                  onChange={(e) => {
-                    const v = e.currentTarget.value;
-                    setBrowseVersion(v);
-                    const first = allBooks.find((b) => b.title.endsWith(`(${v})`));
-                    if (first) setBrowseBookId(first.id);
-                  }}
-                >
-                  {bookVersions.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Book
-                <select
-                  value={browseBookId ?? ""}
-                  onChange={(e) => setBrowseBookId(e.currentTarget.value)}
-                >
-                  {booksOfVersion.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.title.replace(/\s*\([^)]*\)$/, "")}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="field-row">
-              <label>
-                Chapter
-                <select
-                  value={browseChapter}
-                  onChange={(e) => {
-                    setBrowseChapter(Number(e.currentTarget.value));
-                    setBrowseVerse(1);
-                    setBrowseVerseTo(1);
-                  }}
-                >
-                  {bookChapters.map((_, i) => (
-                    <option key={i + 1} value={i + 1}>
-                      {i + 1}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Verse
-                <select
-                  value={Math.min(browseVerse, (bookChapters[browseChapter - 1] ?? []).length)}
-                  onChange={(e) => {
-                    setBrowseVerse(Number(e.currentTarget.value));
-                    setBrowseVerseTo(Number(e.currentTarget.value));
-                  }}
-                >
-                  {(bookChapters[browseChapter - 1] ?? []).map((_, i) => (
-                    <option key={i + 1} value={i + 1}>
-                      {i + 1}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label title="Pick a later verse to show a range on one screen">
-                To verse
-                <select
-                  value={Math.min(browseVerseTo, (bookChapters[browseChapter - 1] ?? []).length)}
-                  onChange={(e) => setBrowseVerseTo(Number(e.currentTarget.value))}
-                >
-                  {(bookChapters[browseChapter - 1] ?? [])
-                    .slice(browseVerse - 1)
-                    .map((_, i) => (
-                      <option key={browseVerse + i} value={browseVerse + i}>
-                        {browseVerse + i}
-                      </option>
-                    ))}
-                </select>
-              </label>
-            </div>
-            <div className="browse-preview muted">
-              {browseBook
-                ? `${browseBook.metadata.book ?? ""} ${browseChapter}:${browseVerse}${
-                    browseVerseTo > browseVerse ? `-${browseVerseTo}` : ""
-                  } — ${(bookChapters[browseChapter - 1] ?? [])[browseVerse - 1] ?? ""}${
-                    browseVerseTo > browseVerse ? " …" : ""
-                  }`
-                : "Loading…"}
-            </div>
-            <div className="form-actions">
-              <button className="primary" disabled={!browseBook} onClick={showBrowseVerse}>
-                Show on display
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="search-box">
-              <input
-                autoFocus
-                value={query}
-                onChange={(e) => setQuery(e.currentTarget.value)}
-                onKeyDown={(e) => e.key === "Enter" && runSearch()}
-                placeholder={
-                  kind === "scripture"
-                    ? "Reference or words… e.g. John 3:16 / for God so loved"
-                    : kind === "slide"
-                      ? "Search slides…"
-                      : "Search hymns & songs…"
-                }
-              />
-              <button onClick={runSearch}>Search</button>
-            </div>
-
-            <div className="picker-list">
-              {kind === "scripture" &&
-                hits.map((h) => (
-                  <button key={h.itemId + h.sectionKey} className="hit-row" onClick={() => choose(h)}>
-                    <b>{h.sectionLabel}</b> <span className="muted">{h.itemTitle}</span>
-                    <div className="hit-snippet" dangerouslySetInnerHTML={{ __html: h.snippet }} />
-                  </button>
-                ))}
-              {kind !== "scripture" &&
-                !selected &&
-                items.map((i) => (
-                  <button key={i.id} className="hit-row" onClick={() => selectItem(i)}>
-                    <b>{i.title}</b> <span className="muted">{i.itemType}</span>
-                  </button>
-                ))}
-              {kind !== "scripture" &&
-                selected &&
-                detail.map((d) => (
-                  <button key={d.key} className="hit-row" onClick={() => choose(undefined, d.key)}>
-                    <b>{d.label}</b>
-                  </button>
-                ))}
-              {kind !== "scripture" && selected && (
-                <button className="muted" onClick={() => setSelected(null)}>
-                  ← back to song list
-                </button>
-              )}
-            </div>
-          </>
-        )}
-
-        <div className="form-actions">
-          <button onClick={onClose}>Cancel</button>
+      </label>
+      {view.windowOpen && monitors.length > 1 && (
+        <button onClick={() => run(() => displayApi.moveToNextMonitor(view.slot))}>
+          Move to next screen
+        </button>
+      )}
+      <div className="field">
+        Who can change it
+        <div className="segmented" role="group" aria-label="Who can change it">
+          {MODES.map(([id, label]) => (
+            <button
+              key={id}
+              aria-pressed={view.mode === id}
+              onClick={() => run(() => displayApi.setMode(view.slot, id))}
+            >
+              {label}
+            </button>
+          ))}
         </div>
+        <span className="hint">{MODES.find(([id]) => id === view.mode)?.[2]}</span>
       </div>
+      <p className="hint">
+        {view.active
+          ? "This is the active display. Hotkeys and Live Service control it."
+          : "Make a display active to control it with hotkeys and from Live Service."}
+      </p>
     </div>
   );
 }

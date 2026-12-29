@@ -1231,6 +1231,13 @@ pub fn delete_template(store: &ContentStore, name: &str) -> Result<(), String> {
 
 // ---- Events -----------------------------------------------------------------
 
+/// True when a slot's output is on screen. Closed outputs keep a hidden
+/// window so they can reopen instantly.
+pub fn output_is_open(app: &AppHandle, slot: u8) -> bool {
+    app.get_webview_window(&format!("display-{slot}"))
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
 /// Emit a slot's current content to output windows and the operator UI.
 pub fn emit_slot(app: &AppHandle, slot: u8, mgr: &DisplayManager) {
     let view = {
@@ -1241,9 +1248,7 @@ pub fn emit_slot(app: &AppHandle, slot: u8, mgr: &DisplayManager) {
             monitor: s.monitor.clone(),
             mode: s.mode,
             blank: s.blank,
-            window_open: app
-                .get_webview_window(&format!("display-{slot}"))
-                .is_some(),
+            window_open: output_is_open(app, slot),
             degraded: s.degraded,
             active: slot == mgr.active_display(),
             pair_version: s.pair_version.clone(),

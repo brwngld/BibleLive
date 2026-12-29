@@ -15,6 +15,9 @@ import { displayApi, onDisplayUpdate, type SlotContent, type SlotView } from "./
  */
 export default function OutputWindow({ slot }: { slot: number }) {
   const [view, setView] = useState<SlotContent | null>(null);
+  // Closed outputs keep a hidden window so they reopen instantly. While
+  // hidden, nothing may play, step or advance.
+  const [open, setOpen] = useState(false);
   const [showHint, setShowHint] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
   const [viewport, setViewport] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -37,6 +40,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
     let un: (() => void) | undefined;
     onDisplayUpdate((v: SlotView) => {
       if (v.slot !== slot) return;
+      setOpen(v.windowOpen);
       setView(v.content);
       setAutoAdvanceMs(v.autoAdvanceMs ?? 0);
       if (v.active && !prevActive.current) {
@@ -49,6 +53,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
     displayApi.slots().then((views) => {
       const mine = views.find((v) => v.slot === slot);
       if (mine) {
+        setOpen(mine.windowOpen);
         setView(mine.content);
         setAutoAdvanceMs(mine.autoAdvanceMs ?? 0);
         prevActive.current = mine.active;
@@ -86,14 +91,14 @@ export default function OutputWindow({ slot }: { slot: number }) {
   // step forward on the interval. Any content change restarts the clock;
   // blank screens and the end of the passage stop it.
   useEffect(() => {
-    if (autoAdvanceMs === 0) return;
+    if (!open || autoAdvanceMs === 0) return;
     const blank = !view || view.blank || view.kind === "blank";
     if (blank || !view?.hasNext) return;
     const t = window.setTimeout(() => {
       invoke("slot_step", { slot, delta: 1 }).catch(console.error);
     }, autoAdvanceMs);
     return () => window.clearTimeout(t);
-  }, [slot, autoAdvanceMs, view]);
+  }, [slot, open, autoAdvanceMs, view]);
 
   // Fire the configured transition when the displayed text changes.
   // Blanking doesn't animate; restoring re-triggers like fresh content.
@@ -146,7 +151,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         guard++;
       }
     });
-  }, [view, viewport]);
+  }, [view, viewport, open]);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -183,12 +188,16 @@ export default function OutputWindow({ slot }: { slot: number }) {
       }
     };
     window.addEventListener("keydown", onKey);
-    const hintTimer = window.setTimeout(() => setShowHint(false), 6000);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      window.clearTimeout(hintTimer);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [slot]);
+
+  // Show the key hints for a few seconds each time the output opens.
+  useEffect(() => {
+    if (!open) return;
+    setShowHint(true);
+    const t = window.setTimeout(() => setShowHint(false), 6000);
+    return () => window.clearTimeout(t);
+  }, [open]);
 
   const blank = !view || view.blank || view.kind === "blank";
   const style = view?.style;
@@ -199,6 +208,8 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const isText = !blank && (view.kind === "scripture" || view.kind === "lyrics" || view.kind === "slide");
   const alignLeft = style?.align === "left";
   const shadowCss = (style?.textShadow ?? true) ? "0 2px 14px rgba(0, 0, 0, 0.85)" : "none";
+
+  if (!open) return <div className="output-root" />;
 
   return (
     <div

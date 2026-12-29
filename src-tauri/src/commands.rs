@@ -94,10 +94,7 @@ pub fn notify_display(
     if text.is_empty() {
         return Err("announcement text is empty".into());
     }
-    let _ = app.emit(
-        "display-notify",
-        NotifyPayload { slot, id: notify_id(), text, duration_ms },
-    );
+    crate::companion::announce(&app, NotifyPayload { slot, id: notify_id(), text, duration_ms });
     Ok(())
 }
 
@@ -106,8 +103,8 @@ pub fn hide_notification(app: tauri::AppHandle, slot: u8) -> Result<(), String> 
     if !(1..=5).contains(&slot) {
         return Err("slot must be 1-5".into());
     }
-    let _ = app.emit(
-        "display-notify",
+    crate::companion::announce(
+        &app,
         NotifyPayload { slot, id: notify_id(), text: String::new(), duration_ms: 0 },
     );
     Ok(())
@@ -594,9 +591,7 @@ pub fn list_monitors(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, String> 
 pub fn get_display_slots(app: tauri::AppHandle, mgr: State<'_, DisplayManager>) -> Vec<display::SlotView> {
     let mut views = mgr.slots();
     for v in &mut views {
-        v.window_open = app
-            .get_webview_window(&format!("display-{}", v.slot))
-            .is_some();
+        v.window_open = display::output_is_open(&app, v.slot);
     }
     views
 }
@@ -646,6 +641,31 @@ pub fn set_slot_blank(
     Ok(())
 }
 
+/// The output window for a slot, created hidden if it does not exist yet.
+/// Building one takes a noticeable moment on slower PCs, so windows are kept
+/// (hidden) when an output is closed, and one is prepared at startup.
+pub async fn output_window(app: &tauri::AppHandle, slot: u8) -> Result<tauri::WebviewWindow, String> {
+    // One at a time: a click during startup must wait for the window being
+    // prepared, not try to create the same one twice.
+    static CREATING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = CREATING.lock().unwrap_or_else(|e| e.into_inner());
+    let label = format!("display-{slot}");
+    if let Some(existing) = app.get_webview_window(&label) {
+        return Ok(existing);
+    }
+    // Hidden first: an immediately-fullscreened visible window can hit a
+    // WebView2 composition bug that paints white forever.
+    tauri::WebviewWindowBuilder::new(app, &label, tauri::WebviewUrl::App("index.html".into()))
+        .title(format!("BibleLive Display {slot}"))
+        .decorations(false)
+        .resizable(false)
+        .visible(false)
+        .focused(false)
+        .background_color(tauri::window::Color(0, 0, 0, 255))
+        .build()
+        .map_err(|e| format!("create output window: {e}"))
+}
+
 /// Open (or re-attach) the fullscreen output window for a slot, positioned
 /// on its target monitor. Falls back to the primary monitor if the target
 /// is missing — the service keeps running either way.
@@ -663,16 +683,6 @@ pub async fn open_slot_output(
         return Err("slot must be 1-5".into());
     }
     eprintln!("[display] open_slot_output slot={slot}");
-    let label = format!("display-{slot}");
-
-    if let Some(existing) = app.get_webview_window(&label) {
-        eprintln!("[display] window exists, showing");
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        display::emit_slot(&app, slot, &mgr);
-        return Ok(());
-    }
-
     // Resolve the target monitor (fallback: primary).
     let monitors = app.available_monitors().map_err(|e| e.to_string())?;
     let target_name = mgr.slots()[(slot - 1) as usize].monitor.clone();
@@ -696,29 +706,14 @@ pub async fn open_slot_output(
     let pos = monitor.position();
     let size = monitor.size();
 
-    // Create hidden first: an immediately-fullscreened visible window can
-    // hit a WebView2 composition bug that paints white forever. Showing
-    // after layout forces a clean first paint.
-    let window = tauri::WebviewWindowBuilder::new(
-        &app,
-        &label,
-        tauri::WebviewUrl::App("index.html".into()),
-    )
-    .title(format!("BibleLive Display {slot}"))
-    .decorations(false)
-    .resizable(false)
-    .visible(false)
-    .position(pos.x as f64, pos.y as f64)
-    .inner_size(size.width as f64, size.height as f64)
-    .build()
-    .map_err(|e| format!("create output window: {e}"))?;
-
+    let window = output_window(&app, slot).await?;
+    // Position in physical pixels, so it is right on scaled screens too.
+    let _ = window.set_fullscreen(false);
+    let _ = window.set_position(*pos);
+    let _ = window.set_size(*size);
     let _ = window.set_fullscreen(true);
     let _ = window.show();
     let _ = window.set_focus();
-    eprintln!("[display] window created, fullscreen + shown");
-    // Nudge the compositor so the first frame actually paints.
-    let _ = window.set_size(tauri::PhysicalSize::new(size.width, size.height));
 
     // Remember degradation for the operator UI.
     mgr.mark_degraded(slot, degraded);
@@ -762,7 +757,7 @@ pub async fn cycle_output_focus(
     dir: i32,
 ) -> Result<(), String> {
     let open: Vec<u8> = (1..=5u8)
-        .filter(|s| app.get_webview_window(&format!("display-{s}")).is_some())
+        .filter(|s| display::output_is_open(&app, *s))
         .collect();
     eprintln!("[focus] cycle from slot {from_slot} dir {dir}, open={open:?}");
     if open.len() < 2 {
@@ -1057,7 +1052,8 @@ pub async fn set_slot_scripture(
 
 // ---- Phone companion -------------------------------------------------------
 
-#[tauri::command]
+/// Off the main thread: the first start waits for a Windows firewall prompt.
+#[tauri::command(async)]
 pub fn start_companion(
     app: tauri::AppHandle,
     handle: State<'_, crate::companion::CompanionHandle>,
@@ -1077,6 +1073,37 @@ pub fn companion_status(
     handle: State<'_, crate::companion::CompanionHandle>,
 ) -> crate::companion::CompanionInfo {
     handle.status()
+}
+
+/// Sign one phone out.
+#[tauri::command]
+pub fn companion_remove_phone(handle: State<'_, crate::companion::CompanionHandle>, id: u64) {
+    handle.remove_phone(id);
+}
+
+/// Sign every viewer out (admins stay).
+#[tauri::command]
+pub fn companion_remove_viewers(handle: State<'_, crate::companion::CompanionHandle>) {
+    handle.remove_viewers();
+}
+
+/// Replace both PINs and sign every phone out.
+#[tauri::command]
+pub fn companion_new_pins(
+    handle: State<'_, crate::companion::CompanionHandle>,
+    store: State<'_, ContentStore>,
+) -> Result<(), String> {
+    handle.new_pins(store.inner())
+}
+
+/// Which display viewers see (0 = follow the active display).
+#[tauri::command]
+pub fn companion_set_view_slot(
+    handle: State<'_, crate::companion::CompanionHandle>,
+    store: State<'_, ContentStore>,
+    slot: u8,
+) -> Result<(), String> {
+    handle.set_view_slot(store.inner(), slot)
 }
 
 /// Per-display passage auto-advance: Off or an interval in seconds. The

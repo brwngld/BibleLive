@@ -68,6 +68,16 @@ pub fn run() {
     }));
 
     tauri::Builder::default()
+        // Must be the first plugin. A second launch brings the running app
+        // forward instead of opening another copy.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            use tauri::Manager;
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .plugin({
             use tauri_plugin_global_shortcut::{Builder, ShortcutState};
@@ -182,6 +192,19 @@ pub fn run() {
                 }
             }
 
+            // Prepare the active display's output window in the background, so
+            // the first "Open output" is quick.
+            {
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    let slot = app.state::<crate::display::DisplayManager>().active_display();
+                    if let Err(e) = tauri::async_runtime::block_on(commands::output_window(&app, slot)) {
+                        eprintln!("[startup] could not prepare output window: {e}");
+                    }
+                });
+            }
+
             // Global hotkeys — work even when the operator window is not
             // focused (e.g. the display output has focus during a service).
             // Non-fatal: if any combo is already claimed by other software,
@@ -223,9 +246,9 @@ pub fn run() {
                     window.app_handle().exit(0);
                 }
             }
-            // A display output closing (Esc, or programmatically) refreshes
-            // the operator's slot card.
-            if let tauri::WindowEvent::Destroyed = event {
+            // Closing a display output (Esc, or programmatically) hides it, so
+            // it can reopen instantly, and refreshes the operator's slot card.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label().starts_with("display-") {
                     let app = window.app_handle();
                     let slot: u8 = window
@@ -234,6 +257,8 @@ pub fn run() {
                         .parse()
                         .unwrap_or(0);
                     if (1..=5).contains(&slot) {
+                        api.prevent_close();
+                        let _ = window.hide();
                         let mgr = app.state::<crate::display::DisplayManager>();
                         crate::display::emit_slot(app, slot, &mgr);
                     }
@@ -295,6 +320,10 @@ pub fn run() {
             commands::start_companion,
             commands::stop_companion,
             commands::companion_status,
+            commands::companion_remove_phone,
+            commands::companion_remove_viewers,
+            commands::companion_new_pins,
+            commands::companion_set_view_slot,
             commands::set_slot_section,
             commands::set_slot_media,
             commands::slot_step,

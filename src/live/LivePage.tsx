@@ -1,724 +1,389 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { queueApi, serviceApi, type QueueEntry, type SessionItemRow, type SessionMeta } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import { queueApi, serviceApi, type QueueEntry, type SessionMeta } from "./api";
 import * as lib from "../library/api";
 import type { ContentSummary } from "../library/types";
-import { voiceApi, onSuggestion, onAutoShown, type Suggestion } from "../voice/api";
-import { displayApi, onDisplayUpdate, type SlotView } from "../display/api";
+import { voiceApi } from "../voice/api";
+import HeardList from "../voice/HeardList";
+import ListenMode from "../voice/ListenMode";
+import { useSuggestions } from "../voice/useSuggestions";
+import { displayApi, onDisplayUpdate, type MonitorInfo, type SlotView } from "../display/api";
+import Announce from "./Announce";
+import Icon from "../Icon";
+import PageError from "../PageError";
+import PhoneAccess from "./PhoneAccess";
+import ServiceLog from "./ServiceLog";
+import StagePreview, { isEmpty, slotLabel } from "../display/StagePreview";
+import "./live.css";
+
+type Side = "cues" | "announce" | "phones" | "log";
+
+function elapsedSince(startedAt: string) {
+  const secs = Math.max(0, Math.floor((Date.now() - new Date(startedAt).getTime()) / 1000));
+  const two = (n: number) => String(n).padStart(2, "0");
+  const h = Math.floor(secs / 3600);
+  const rest = `${two(Math.floor((secs % 3600) / 60))}:${two(secs % 60)}`;
+  return h > 0 ? `${h}:${rest}` : rest;
+}
+
+function ServiceClock({ startedAt }: { startedAt: string }) {
+  const [now, setNow] = useState(() => elapsedSince(startedAt));
+  useEffect(() => {
+    const tick = () => setNow(elapsedSince(startedAt));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [startedAt]);
+  return <span className="clock">{now}</span>;
+}
 
 /**
- * LIVE SERVICE — the operator's control room.
- * Session timer, audio + AI status, display strip, emergency controls, and
- * the auto-recorded service log.
+ * LIVE SERVICE — the operator's control room. The left side is the active
+ * display and the controls for it; everything that can go onto it (heard
+ * scripture, the planned queue) waits on the right. Both always act on the
+ * active display, so there is one answer to "where will this appear?".
  */
 export default function LivePage() {
-  // session
   const [session, setSession] = useState<SessionMeta | null>(null);
-  const [nameInput, setNameInput] = useState("");
-  const [elapsed, setElapsed] = useState("00:00");
-  const [history, setHistory] = useState<SessionMeta[]>([]);
-  const [log, setLog] = useState<SessionItemRow[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
-
-  // live status
-  const [listening, setListening] = useState(false);
-  const [mode, setMode] = useState("assisted");
-  const [autoTarget, setAutoTarget] = useState("auto");
-  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
-  const [autoShown, setAutoShown] = useState<
-    Record<string, { slot: number; until: number }>
-  >({});
-  const [slots, setSlots] = useState<SlotView[]>([]);
+  const [name, setName] = useState("");
+  const [side, setSide] = useState<Side>("cues");
   const [error, setError] = useState<string | null>(null);
 
-  // phone companion
-  const [companion, setCompanion] = useState<{
-    running: boolean;
-    url: string | null;
-    pin: string | null;
-    qrSvg: string | null;
-    firewallOk: boolean;
-  } | null>(null);
+  const [slots, setSlots] = useState<SlotView[]>([]);
+  const [slotsVersion, setSlotsVersion] = useState(0);
+  const [monitors, setMonitors] = useState<MonitorInfo[]>([]);
+  const [opening, setOpening] = useState(false);
 
-  // lower-third announcement
-  const [notifyText, setNotifyText] = useState("");
-  const [notifySlot, setNotifySlot] = useState(1);
-  const [notifyDuration, setNotifyDuration] = useState(30_000);
+  const [listening, setListening] = useState(false);
 
-  // service queue
   const [queue, setQueue] = useState<QueueEntry[]>([]);
-  const [queueInput, setQueueInput] = useState("");
-  const [queueSlot, setQueueSlot] = useState(1);
-  const queueSlotInit = useRef(false);
-  const [libraryItems, setLibraryItems] = useState<ContentSummary[]>([]);
+  const [reference, setReference] = useState("");
+  const [library, setLibrary] = useState<ContentSummary[]>([]);
 
-  const logRef = useRef<HTMLDivElement>(null);
-  const sessionRef = useRef<SessionMeta | null>(null);
-  sessionRef.current = session;
-
+  const fail = useCallback((e: unknown) => setError(String(e)), []);
   const refreshSlots = useCallback(() => {
-    displayApi.slots().then((vs) => {
-      setSlots(vs);
-      // First load: point the queue at whichever display is the hotkey target.
-      const active = vs.find((v) => v.active);
-      if (active && !queueSlotInit.current) {
-        queueSlotInit.current = true;
-        setQueueSlot(active.slot);
-      }
-    }).catch(() => {});
-  }, []);
-
-  const refreshHistory = useCallback(() => {
-    serviceApi.list().then(setHistory).catch(() => {});
-  }, []);
-
-  const refreshLog = useCallback(() => {
-    const s = sessionRef.current;
-    if (s) serviceApi.items(s.id).then(setLog).catch(() => {});
-  }, []);
-
+    displayApi
+      .slots()
+      .then((s) => {
+        setSlots(s);
+        setSlotsVersion((v) => v + 1);
+      })
+      .catch(fail);
+  }, [fail]);
   const refreshQueue = useCallback(() => {
-    queueApi.list().then(setQueue).catch(() => {});
-  }, []);
+    queueApi.list().then(setQueue).catch(fail);
+  }, [fail]);
 
-  async function act(fn: () => Promise<unknown>) {
-    try {
-      await fn();
-      refreshQueue();
-    invoke<{
-      running: boolean;
-      url: string | null;
-      pin: string | null;
-      qrSvg: string | null;
-      firewallOk: boolean;
-    }>("companion_status")
-      .then(setCompanion)
-      .catch(() => {});
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const run = useCallback(
+    async (fn: () => Promise<unknown>) => {
+      setError(null);
+      try {
+        await fn();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [fail],
+  );
+  const heard = useSuggestions(run);
+  const { pending } = heard;
 
-  function addReference() {
-    const text = queueInput.trim();
-    if (!text) return;
-    setQueueInput("");
-    act(async () => {
-      await queueApi.addReference(text);
+  useEffect(() => {
+    serviceApi.current().then(setSession).catch(fail);
+    displayApi.monitors().then(setMonitors).catch(fail);
+    voiceApi.listeningStatus().then(setListening).catch(fail);
+    refreshSlots();
+    refreshQueue();
+    Promise.all(["slide", "hymn", "song"].map((itemType) => lib.listContent({ itemType })))
+      .then((lists) => setLibrary(lists.flat()))
+      .catch(fail);
+
+    const subscriptions = [
+      onDisplayUpdate(refreshSlots),
+    ];
+    return () => subscriptions.forEach((s) => s.then((off) => off()));
+  }, [refreshSlots, refreshQueue, fail]);
+
+  const active = slots.find((s) => s.active);
+  const slot = active?.slot ?? 1;
+  const monitor =
+    monitors.find((m) => m.name === active?.monitor) ?? monitors.find((m) => m.isPrimary);
+  const aspect = monitor ? monitor.width / monitor.height : 16 / 9;
+  const allBlank = slots.length > 0 && slots.every((s) => s.blank);
+  const startService = () =>
+    run(async () => {
+      setSession(await serviceApi.start(name));
+      setName("");
     });
-  }
 
-  async function showAnnouncement(text: string) {
-    const t = text.trim();
-    if (!t) return;
-    try {
-      await invoke("notify_display", {
-        slot: notifySlot,
-        text: t,
-        durationMs: notifyDuration,
-      });
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const changeQueue = (fn: () => Promise<unknown>) => run(() => fn().then(refreshQueue));
 
-  async function hideAnnouncement() {
-    try {
-      await invoke("hide_notification", { slot: notifySlot });
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const addReference = () => {
+    const text = reference.trim();
+    if (text) changeQueue(() => queueApi.addReference(text).then(() => setReference("")));
+  };
 
-  async function addContentItem(id: string) {
-    if (!id) return;
-    act(async () => {
+  const addItem = (id: string) =>
+    changeQueue(async () => {
       const full = await lib.getContent(id);
-      const sections = full.body.sections ?? [];
-      const first = sections[0];
-      const label = (first?.label || "Section 1").trim();
-      const slug = label
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter(Boolean)
-        .join("-");
-      const key = slug ? `${slug}-1` : "section-1";
+      const label = (full.body.sections?.[0]?.label || "Section 1").trim();
+      const slug = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
       await queueApi.addItem({
         itemId: id,
-        key,
-        label: label,
+        key: slug ? `${slug}-1` : "section-1",
+        label,
         title: full.title,
         kind: full.itemType === "slide" ? "slide" : "lyrics",
       });
     });
-  }
-
-  // initial load + event subscriptions
-  useEffect(() => {
-    serviceApi.current().then(setSession).catch(() => {});
-    refreshHistory();
-    refreshSlots();
-    voiceApi.listeningStatus().then(setListening).catch(() => {});
-    voiceApi.getMode().then(setMode).catch(() => {});
-    voiceApi.autoTarget().then(setAutoTarget).catch(() => {});
-    voiceApi.suggestions().then(setSuggestions).catch(() => {});
-    refreshQueue();
-    invoke<{
-      running: boolean;
-      url: string | null;
-      pin: string | null;
-      qrSvg: string | null;
-      firewallOk: boolean;
-    }>("companion_status")
-      .then(setCompanion)
-      .catch(() => {});
-    Promise.all([
-      lib.listContent({ itemType: "slide" }),
-      lib.listContent({ itemType: "hymn" }),
-      lib.listContent({ itemType: "song" }),
-    ]).then(([slides, hymns, songs]) => setLibraryItems([...slides, ...hymns, ...songs])).catch(() => {});
-
-    let uns: Promise<UnlistenFnLike>[] = [];
-    uns.push(
-      onSuggestion((e) =>
-        setSuggestions((prev) => [e.suggestion, ...prev.filter((p) => p.id !== e.suggestion.id)].slice(0, 10)),
-      ),
-    );
-    uns.push(
-      onAutoShown((e) => {
-        setAutoShown((prev) => ({ ...prev, [e.id]: { slot: e.slot, until: Date.now() + e.undoMs } }));
-        setTimeout(() => {
-          setAutoShown((prev) => {
-            const next = { ...prev };
-            delete next[e.id];
-            return next;
-          });
-        }, e.undoMs + 250);
-      }),
-    );
-    uns.push(onDisplayUpdate(() => refreshSlots()));
-    Promise.all(uns).then((fns) => {
-      unref.current = fns;
-    });
-    const unref = { current: [] as (() => void)[] };
-    return () => {
-      unref.current.forEach((f) => f());
-    };
-  }, [refreshSlots, refreshHistory]);
-
-  // log refresh when session changes
-  useEffect(() => {
-    refreshLog();
-  }, [session, refreshLog]);
-
-  // timer
-  useEffect(() => {
-    if (!session) {
-      setElapsed("00:00");
-      return;
-    }
-    const tick = () => {
-      const start = new Date(session.startedAt || Date.now()).getTime();
-      const secs = Math.max(0, Math.floor((Date.now() - start) / 1000));
-      const h = Math.floor(secs / 3600);
-      const m = Math.floor((secs % 3600) / 60);
-      const s = secs % 60;
-      setElapsed(
-        h > 0
-          ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`
-          : `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`,
-      );
-    };
-    tick();
-    const t = window.setInterval(tick, 1000);
-    return () => window.clearInterval(t);
-  }, [session]);
-
-  async function startSession() {
-    setError(null);
-    try {
-      const meta = await serviceApi.start(nameInput);
-      setSession(meta);
-      setLog([]);
-      setNameInput("");
-      refreshHistory();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function endSession() {
-    setError(null);
-    try {
-      await serviceApi.end();
-      setSession(null);
-      setLog([]);
-      refreshHistory();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function toggleListening() {
-    try {
-      if (listening) {
-        await voiceApi.stop();
-        setListening(false);
-      } else {
-        await voiceApi.start();
-        setListening(true);
-      }
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function changeMode(m: string) {
-    setMode(m);
-    try {
-      await voiceApi.setMode(m);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function changeAutoTarget(t: string) {
-    setAutoTarget(t);
-    try {
-      await voiceApi.setAutoTarget(t);
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function blankAll(blank: boolean) {
-    try {
-      await serviceApi.blankAll(blank);
-      refreshSlots();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  async function respond(s: Suggestion, show: boolean) {
-    try {
-      if (show) {
-        const isScripture = s.itemId.startsWith("bible-");
-        if (isScripture) {
-          await displayApi.setScripture(1, s.itemId, [s.sectionKey]);
-        } else {
-          await displayApi.setSection(1, s.itemId, s.sectionKey);
-        }
-      }
-      await voiceApi.respond(s.id, show);
-      setSuggestions((prev) =>
-        prev.map((x) => (x.id === s.id ? { ...x, status: show ? "shown" : "ignored" } : x)),
-      );
-      refreshSlots();
-      refreshLog();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
-
-  const pending = suggestions.filter((s) => s.status === "pending");
 
   return (
-    <div className="live-page">
-      {/* ---- Session bar ---- */}
-      <div className="session-bar">
+    <div className="page live">
+      <header className="page-bar">
         {session ? (
           <>
-            <span className="session-live-dot" />
-            <b>{session.name}</b>
-            <span className="session-timer">{elapsed}</span>
-            <button className="danger" onClick={endSession}>
-              ■ End service
+            <h1>{session.name}</h1>
+            <ServiceClock startedAt={session.startedAt} />
+            <button
+              onClick={() =>
+                run(async () => {
+                  await serviceApi.end();
+                  setSession(null);
+                })
+              }
+            >
+              End service
             </button>
           </>
         ) : (
           <>
             <input
-              className="session-name"
-              placeholder="Service name (e.g. Sunday Morning)"
-              value={nameInput}
-              onChange={(e) => setNameInput(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && startSession()}
+              aria-label="Service name"
+              placeholder="Service name, such as Sunday Morning"
+              value={name}
+              onChange={(e) => setName(e.currentTarget.value)}
+              onKeyDown={(e) => e.key === "Enter" && startService()}
             />
-            <button className="primary" onClick={startSession}>
-              ▶ Start service
-            </button>
+            <button onClick={startService}>Start service</button>
           </>
         )}
-        <button className="history-toggle" onClick={() => setShowHistory(!showHistory)}>
-          📜 History {history.length > 0 && `(${history.length})`}
+        <button
+          className={"blank-all" + (allBlank ? "" : " danger")}
+          onClick={() => run(() => serviceApi.blankAll(!allBlank).then(refreshSlots))}
+        >
+          {allBlank ? "Restore all displays" : "Blank all displays"}
         </button>
-      </div>
+      </header>
 
-      {showHistory && (
-        <div className="history-panel">
-          {history.length === 0 && <span className="muted">No past services yet.</span>}
-          {history.map((h) => (
-            <div key={h.id} className="history-row">
-              <button
-                className="history-name"
-                onClick={async () => {
-                  setLog(await serviceApi.items(h.id));
-                  setShowHistory(false);
-                  setSession(null);
-                }}
-                title="Open this service's log"
-              >
-                {h.name}
-              </button>
-              <span className="muted">
-                {h.startedAt.replace("T", " ").replace("Z", "")}
-                {h.endedAt ? ` → ${h.endedAt.replace("T", " ").replace("Z", "")}` : " (running)"}
-              </span>
-              <button
-                className="danger"
-                title="Delete this service record"
-                onClick={async () => {
-                  await serviceApi.remove(h.id);
-                  refreshHistory();
-                }}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <PageError error={error} onDismiss={() => setError(null)} />
 
-      {/* ---- Main grid ---- */}
-      <div className="live-grid">
-        {/* Audio + AI */}
-        <section className="panel">
-          <h3>🎙 Audio & AI</h3>
-          <div className="live-row">
-            <span>{listening ? "● Listening" : "○ Not listening"}</span>
-            <button className={listening ? "danger" : "primary"} onClick={toggleListening}>
-              {listening ? "Stop" : "Listen"}
-            </button>
-          </div>
-          <div className="mode-row">
-            {[
-              ["manual", "Manual"],
-              ["assisted", "Assisted"],
-              ["automatic", "Automatic"],
-            ].map(([m, label]) => (
-              <button key={m} className={mode === m ? "active" : ""} onClick={() => changeMode(m)}>
-                {label}
-              </button>
-            ))}
-            <select
-              className="auto-target-select"
-              value={autoTarget}
-              onChange={(e) => changeAutoTarget(e.currentTarget.value)}
-              title="Which display Automatic mode projects on"
-            >
-              <option value="auto">→ first AUTO</option>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={String(n)}>
-                  → Display {n}
-                </option>
-              ))}
-            </select>
-          </div>
-          <h4>AI Suggestions {pending.length > 0 && `(${pending.length})`}</h4>
-          {suggestions.length === 0 ? (
-            <div className="empty">No suggestions yet.</div>
-          ) : (
-            suggestions.slice(0, 5).map((s) => (
-              <div key={s.id} className={"suggestion " + s.status}>
-                <div className="suggestion-head">
-                  <b>{s.label}</b>{" "}
-                  <span className="muted">{Math.round(s.confidence * 100)}%</span>
-                </div>
-                {s.preview && <div className="suggestion-preview">“{s.preview}”</div>}
-                {autoShown[s.id] && autoShown[s.id].until > Date.now() && (
-                  <div className="auto-shown">
-                    ⚡ auto → Display {autoShown[s.id].slot}
-                    <button
-                      className="danger undo-btn"
-                      onClick={() =>
-                        voiceApi.undoAutoShow(s.id).catch((e) => setError(String(e)))
-                      }
-                    >
-                      UNDO
-                    </button>
-                  </div>
-                )}
-                {s.status === "pending" && (
-                  <div className="form-actions">
-                    <button className="primary" onClick={() => respond(s, true)}>
-                      SHOW
-                    </button>
-                    <button onClick={() => respond(s, false)}>IGNORE</button>
-                  </div>
-                )}
-              </div>
-            ))
-          )}
-        </section>
-
-        {/* Displays strip */}
-        <section className="panel">
-          <h3>🖼 Displays</h3>
-          <div className="display-strip">
+      <div className="page-body">
+        <section className="stage" aria-label={`Display ${slot}`}>
+          <div className="slot-tabs" role="group" aria-label="Active display">
             {slots.map((s) => (
               <button
                 key={s.slot}
-                className={"strip-slot" + (s.windowOpen ? " on" : "") + (s.active ? " hot" : "")}
-                onClick={() => displayApi.setActive(s.slot).then(refreshSlots)}
-                title={`Display ${s.slot}${s.windowOpen ? " · live" : ""}`}
+                aria-pressed={s.active}
+                title={`Ctrl+Alt+${s.slot}`}
+                onClick={() => run(() => displayApi.setActive(s.slot).then(refreshSlots))}
               >
                 <b>{s.slot}</b>
-                <span className="strip-kind">
-                  {s.blank || s.content.kind === "blank"
-                    ? "blank"
-                    : s.content.kind === "scripture"
-                      ? s.content.label
-                      : s.content.kind === "lyrics"
-                        ? s.content.label
-                        : s.content.kind}
-                </span>
-                {s.content.page && <span className="strip-page">{s.content.page}</span>}
+                <span>{s.blank && !isEmpty(s) ? "Blank" : slotLabel(s)}</span>
+                {s.windowOpen && <i title="Output is open" />}
               </button>
             ))}
           </div>
-          <div className="form-actions">
-            <button className="danger" onClick={() => blankAll(true)}>
-              ⬛ EMERGENCY BLANK ALL
-            </button>
-            <button onClick={() => blankAll(false)}>Restore all</button>
-          </div>
-          <div className="hotkey-mini muted">
-            Ctrl+Alt+1–5 select · Ctrl+Alt+←/→ step · Ctrl+Alt+B blank
-          </div>
-        </section>
 
-        {/* Phone companion */}
-        <section className="panel">
-          <h3>📱 Phone remote</h3>
-          {companion?.running ? (
-            <>
-              <div className="companion-connect">
-                {companion.qrSvg && (
-                  <div
-                    className="companion-qr"
-                    title="Scan with the phone to open the remote"
-                    dangerouslySetInnerHTML={{ __html: companion.qrSvg }}
-                  />
-                )}
-                <div className="companion-link">
-                  <p className="muted" style={{ marginTop: 0 }}>
-                    On the same Wi-Fi, scan this code — or open this exact
-                    address (PIN included):
-                  </p>
-                  <code>{companion.url ?? "…"}</code>
-                </div>
-              </div>
-              {!companion.firewallOk && (
-                <div className="warning">
-                  ⚠ Windows Firewall could not be configured (permission was
-                  declined or needs an admin). The phone likely can’t
-                  connect until BibleLive is allowed through the firewall —
-                  press Start remote again and accept the Windows prompt.
-                </div>
-              )}
-              <p className="muted">
-                The phone can step verses, blank displays, SHOW/IGNORE
-                suggestions and send announcements. The PIN keeps everyone
-                else out.
-              </p>
+          {active && <StagePreview view={active} aspect={aspect} />}
+
+          {active && (
+            <div className="stage-status">
+              <span className={active.windowOpen && !active.blank && !isEmpty(active) ? "live-text" : ""}>
+                {!active.windowOpen
+                  ? "Output closed, so this is only a preview"
+                  : active.blank || isEmpty(active)
+                    ? "Output open, screen is blank"
+                    : "On screen now"}
+                {active.degraded && ". Its monitor is missing, so it is on the main screen"}
+              </span>
+              <span>{!isEmpty(active) && active.content.page}</span>
               <button
-                className="danger"
+                disabled={opening}
                 onClick={() =>
-                  act(async () => {
-                    await invoke("stop_companion");
-                    setCompanion({
-                      running: false,
-                      url: null,
-                      pin: null,
-                      qrSvg: null,
-                      firewallOk: true,
-                    });
+                  run(async () => {
+                    setOpening(true);
+                    try {
+                      await (active.windowOpen
+                        ? displayApi.closeOutput(slot)
+                        : displayApi.openOutput(slot));
+                    } finally {
+                      setOpening(false);
+                    }
+                    refreshSlots();
                   })
                 }
               >
-                Stop remote
+                <Icon name="screen" />
+                {opening ? "Opening…" : active.windowOpen ? "Close output" : "Open output"}
               </button>
-            </>
-          ) : (
-            <>
-              <p className="muted">
-                Control the service from your phone — same Wi-Fi, nothing to
-                install. The app shows the address and a PIN to type on the
-                phone.
-              </p>
-              <button
-                className="primary"
-                onClick={() =>
-                  act(async () => {
-                    const info = await invoke<{
-                      running: boolean;
-                      url: string | null;
-                      pin: string | null;
-                      qrSvg: string | null;
-                      firewallOk: boolean;
-                    }>("start_companion");
-                    setCompanion(info);
-                  })
-                }
-              >
-                Start remote
-              </button>
-            </>
-          )}
-        </section>
-
-        {/* Announcements */}
-        <section className="panel">
-          <h3>📣 Announcement</h3>
-          <p className="muted">
-            A lower-third banner over the chosen display — the content behind
-            it is untouched and it disappears by itself.
-          </p>
-          <div className="notify-row">
-            <input
-              value={notifyText}
-              onChange={(e) => setNotifyText(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && showAnnouncement(notifyText)}
-              placeholder="e.g., Lunch is served in the hall after service"
-            />
-            <select
-              value={notifySlot}
-              onChange={(e) => setNotifySlot(Number(e.currentTarget.value))}
-              title="Which display shows the banner"
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  D{n}
-                </option>
-              ))}
-            </select>
-            <select
-              value={notifyDuration}
-              onChange={(e) => setNotifyDuration(Number(e.currentTarget.value))}
-              title="How long the banner stays"
-            >
-              <option value={10_000}>10 s</option>
-              <option value={30_000}>30 s</option>
-              <option value={60_000}>1 min</option>
-              <option value={300_000}>5 min</option>
-              <option value={0}>Until hidden</option>
-            </select>
-          </div>
-          <div className="form-actions">
-            <button className="primary" onClick={() => showAnnouncement(notifyText)}>
-              Show banner
-            </button>
-            <button onClick={hideAnnouncement}>Hide</button>
-          </div>
-        </section>
-
-        {/* Service queue */}
-        <section className="panel">
-          <h3>📋 Queue {queue.length > 0 && `(${queue.length})`}</h3>
-          <div className="queue-add">
-            <input
-              value={queueInput}
-              onChange={(e) => setQueueInput(e.currentTarget.value)}
-              onKeyDown={(e) => e.key === "Enter" && addReference()}
-              placeholder="Add reference — John 3:16-18"
-            />
-            <button onClick={addReference}>＋</button>
-            <select
-              value=""
-              onChange={(e) => addContentItem(e.currentTarget.value)}
-              title="Add a slide, hymn or song set (starts at its first section)"
-            >
-              <option value="">＋ Slide / song…</option>
-              {libraryItems.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.title}
-                </option>
-              ))}
-            </select>
-            <select
-              value={queueSlot}
-              onChange={(e) => setQueueSlot(Number(e.currentTarget.value))}
-              title="Display the queue projects onto"
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  → D{n}
-                </option>
-              ))}
-            </select>
-          </div>
-          {queue.length === 0 ? (
-            <div className="empty">Plan the service here, then step through it.</div>
-          ) : (
-            queue.map((q, i) => (
-              <div key={q.id} className="queue-row">
-                <span className="queue-pos muted">{i + 1}</span>
-                <span className="queue-main">
-                  <b>{q.label}</b> <span className="muted">{q.label !== q.title ? q.title : ""}</span>
-                </span>
-                <button title="Move up" onClick={() => act(() => queueApi.move(q.id, -1))}>▲</button>
-                <button title="Move down" onClick={() => act(() => queueApi.move(q.id, 1))}>▼</button>
-                <button
-                  className="primary"
-                  title={`Show on Display ${queueSlot}`}
-                  onClick={() => act(() => queueApi.show(q.id, queueSlot))}
-                >
-                  Show
-                </button>
-                <button title="Remove" onClick={() => act(() => queueApi.remove(q.id))}>✕</button>
-              </div>
-            ))
-          )}
-          {queue.length > 0 && (
-            <div className="form-actions">
-              <button onClick={() => act(() => queueApi.clear())}>Clear queue</button>
             </div>
           )}
-        </section>
 
-        {/* Service log */}
-        <section className="panel">
-          <h3>📜 Service log</h3>
-          <div className="log-feed" ref={logRef}>
-            {log.length === 0 ? (
-              <div className="empty">
-                {session
-                  ? "Everything shown during this service is recorded here."
-                  : "Start a service, or open one from History."}
-              </div>
-            ) : (
-              log.map((it, i) => (
-                <div key={i} className="log-line">
-                  <span className="muted">
-                    {it.at.replace("T", " ").replace("Z", "")} · D{it.slot}
-                  </span>{" "}
-                  <b>{it.label || it.title}</b>{" "}
-                  <span className="muted">{it.label ? it.title : ""}</span>
-                </div>
-              ))
-            )}
+          <div className="transport">
+            <button
+              disabled={!active || active.blank || isEmpty(active)}
+              title="Ctrl+Alt+Left"
+              onClick={() => run(() => displayApi.step(slot, -1))}
+            >
+              <Icon name="prev" /> Previous
+            </button>
+            <button
+              className="primary"
+              disabled={!active?.content.hasNext}
+              title="Ctrl+Alt+Right"
+              onClick={() => run(() => displayApi.step(slot, 1))}
+            >
+              Next <Icon name="next" />
+            </button>
+            <button
+              aria-pressed={active?.blank ?? false}
+              disabled={!active}
+              title="Ctrl+Alt+B"
+              onClick={() => run(() => displayApi.setBlank(slot, !active?.blank))}
+            >
+              <Icon name="blank" /> {active?.blank ? "Bring back" : "Blank"}
+            </button>
           </div>
         </section>
-      </div>
 
-      {error && (
-        <div className="error" style={{ margin: "12px 18px" }}>
-          {error}
-        </div>
-      )}
+        <aside className="side">
+          <div className="side-tabs" role="group" aria-label="Tools">
+            {(
+              [
+                ["cues", pending.length ? `Cues (${pending.length})` : "Cues"],
+                ["announce", "Announce"],
+                ["phones", "Phones"],
+                ["log", "Log"],
+              ] as [Side, string][]
+            ).map(([id, label]) => (
+              <button key={id} aria-pressed={side === id} onClick={() => setSide(id)}>
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="side-body">
+            {side === "announce" && <Announce activeSlot={slot} run={run} />}
+            {side === "phones" && <PhoneAccess />}
+            {side === "log" && (
+              <ServiceLog session={session} version={slotsVersion} onError={fail} />
+            )}
+            {side === "cues" && (
+              <>
+                <div className="side-head">
+                  <h2>Heard</h2>
+                  <button
+                    className={listening ? "listening" : ""}
+                    aria-pressed={listening}
+                    onClick={() =>
+                      run(async () => {
+                        await (listening ? voiceApi.stop() : voiceApi.start());
+                        setListening(!listening);
+                      })
+                    }
+                  >
+                    <Icon name="mic" /> {listening ? "Stop listening" : "Listen"}
+                  </button>
+                </div>
+                <ListenMode run={run} />
+                <HeardList {...heard} pending={pending.slice(0, 5)} slot={slot} run={run} />
+                {pending.length === 0 && heard.undoable.length === 0 && (
+                  <p className="hint">
+                    {listening
+                      ? "Listening. Scripture that is read or quoted will appear here."
+                      : "Press Listen to catch scripture as it is read."}
+                  </p>
+                )}
+
+                <div className="side-head">
+                  <h2>Queue</h2>
+                  {queue.length > 0 && (
+                    <button onClick={() => changeQueue(queueApi.clear)}>Clear</button>
+                  )}
+                </div>
+                <form
+                  className="row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addReference();
+                  }}
+                >
+                  <input
+                    aria-label="Scripture reference"
+                    placeholder="John 3:16-18"
+                    value={reference}
+                    onChange={(e) => setReference(e.currentTarget.value)}
+                  />
+                  <button disabled={!reference.trim()}>
+                    <Icon name="plus" /> Add
+                  </button>
+                </form>
+                <select
+                  className="add-item"
+                  aria-label="Add a song or slide"
+                  value=""
+                  onChange={(e) => addItem(e.currentTarget.value)}
+                >
+                  <option value="">Add a song or slide…</option>
+                  {library.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.title}
+                    </option>
+                  ))}
+                </select>
+                <ol className="queue">
+                  {queue.map((q, i) => (
+                    <li key={q.id}>
+                      <div className="queue-text">
+                        <b>{q.kind === "scripture" ? q.label : q.title}</b>
+                        <span className="hint">{q.kind === "scripture" ? q.title : q.label}</span>
+                      </div>
+                      <button
+                        className="quiet"
+                        aria-label={`Move ${q.label} up`}
+                        disabled={i === 0}
+                        onClick={() => changeQueue(() => queueApi.move(q.id, -1))}
+                      >
+                        <Icon name="up" />
+                      </button>
+                      <button
+                        className="quiet"
+                        aria-label={`Move ${q.label} down`}
+                        disabled={i === queue.length - 1}
+                        onClick={() => changeQueue(() => queueApi.move(q.id, 1))}
+                      >
+                        <Icon name="down" />
+                      </button>
+                      <button
+                        className="quiet"
+                        aria-label={`Remove ${q.label}`}
+                        onClick={() => changeQueue(() => queueApi.remove(q.id))}
+                      >
+                        <Icon name="close" />
+                      </button>
+                      <button onClick={() => changeQueue(() => queueApi.show(q.id, slot))}>
+                        Show
+                      </button>
+                    </li>
+                  ))}
+                </ol>
+                {queue.length === 0 && (
+                  <p className="hint">Line up readings, songs and slides before the service.</p>
+                )}
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
-
-type UnlistenFnLike = () => void;
