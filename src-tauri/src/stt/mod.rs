@@ -168,8 +168,8 @@ fn models_dir() -> std::path::PathBuf {
     base.join("BibleLive").join("models")
 }
 
-/// Model candidates in preference order: tiny.en is bundled for a compact
-/// install; larger models can be downloaded separately.
+/// Model candidates in preference order: tiny.en and base.en are bundled, tiny
+/// is the default; larger models can be downloaded separately.
 pub fn model_candidates() -> Vec<std::path::PathBuf> {
     let dir = models_dir();
     vec![
@@ -196,7 +196,7 @@ pub fn provision_bundled_models(
     bundled_dir: &std::path::Path,
 ) -> std::io::Result<Vec<std::path::PathBuf>> {
     let mut copied = Vec::new();
-    for name in ["ggml-tiny.en.bin"] {
+    for name in ["ggml-tiny.en.bin", "ggml-base.en.bin"] {
         let src = bundled_dir.join(name);
         let dest = models_dir().join(name);
         if src.exists() && !dest.exists() {

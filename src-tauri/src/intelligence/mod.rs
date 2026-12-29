@@ -662,16 +662,24 @@ fn new_id() -> String {
 mod tests {
     use super::*;
 
+    /// One seeded store shared by every test here. Opening it once stops
+    /// parallel tests racing to seed the same file ("database is locked").
+    fn test_store() -> &'static crate::content::ContentStore {
+        static STORE: std::sync::OnceLock<crate::content::ContentStore> =
+            std::sync::OnceLock::new();
+        STORE.get_or_init(|| {
+            crate::content::ContentStore::open_at(std::env::temp_dir().join("bl-preview-test"))
+                .expect("open test store")
+        })
+    }
+
     #[test]
     #[ignore]
     fn bench_analyze_transcript() {
         // Times the two matching paths against a fully seeded store:
         // a spoken reference, and a no-reference sentence that triggers
         // the expensive quotation phrase sweep.
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let t0 = std::time::Instant::now();
         let svc = std::sync::Arc::new(crate::session::ServiceState::new());
         let r = analyze_transcript(&store, &svc, "Turn with me to John chapter three verse sixteen");
@@ -688,10 +696,7 @@ mod tests {
     /// clear dominance before a live suggestion fires.
     #[test]
     fn live_matcher_requires_stability_and_dominance() {
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let mut lm = LiveMatcher::new();
 
         // Too short to match anything.
@@ -715,10 +720,7 @@ mod tests {
     /// no live suggestion from an unstable ranking.
     #[test]
     fn live_matcher_resets_on_unstable_top() {
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let mut lm = LiveMatcher::new();
         lm.observe(&store, "the lord is my shepherd"); // streak 1 (Psalm 23)
         assert!(
@@ -732,10 +734,7 @@ mod tests {
     /// when stable across partials.
     #[test]
     fn live_matcher_rejects_common_phrases() {
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let mut lm = LiveMatcher::new();
         lm.observe(&store, "and he said unto them");
         assert!(
@@ -748,10 +747,7 @@ mod tests {
     /// candidate waits for the verified final pass instead of stacking.
     #[test]
     fn live_matcher_holds_one_card_per_utterance() {
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let mut lm = LiveMatcher::new();
         lm.observe(&store, "for god so loved");
         let first = lm
@@ -772,10 +768,7 @@ mod tests {
         // The operator must be able to verify the verse content before
         // pressing SHOW — the preview is that verse text, never empty for a
         // real reference match.
-        let store = crate::content::ContentStore::open_at(
-            std::env::temp_dir().join("bl-preview-test"),
-        )
-        .expect("open test store");
+        let store = test_store();
         let service = crate::session::ServiceState::new();
         let sugs = analyze_transcript(
             &store,

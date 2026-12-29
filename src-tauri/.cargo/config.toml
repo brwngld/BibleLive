@@ -2,7 +2,7 @@
 # generator resolve cl.exe themselves. If a bindgen-based crate is ever added,
 # install LLVM and set LIBCLANG_PATH here.
 [env]
-CMAKE = "C:/Users/HP/AppData/Local/Programs/cmake/bin/cmake.exe"
+CMAKE = "C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe"
 
 # Fully static CRT: the release exe runs on any Windows 10+ 64-bit PC with
 # no Visual C++ redistributable installed.

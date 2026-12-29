@@ -2,12 +2,15 @@
 
 ## What you need
 
-Copy these to a USB drive or shared folder:
+Download the installer from
+[GitHub Releases](https://github.com/brwngld/BibleLive/releases/latest) (or build it, see below)
+and copy it to a USB drive or shared folder:
 
 | File | Size | Required? |
 |---|---|---|
-| `src-tauri/target/release/bundle/nsis/BibleLive_0.1.0_x64-setup.exe` | ~5 MB | ✅ This is the installer |
+| `src-tauri/target/release/bundle/nsis/BibleLive_0.1.0_x64-setup.exe` | ~204 MB | ✅ This is the installer |
 | `ggml-tiny.en.bin` | ~78 MB | Bundled in the installer; enables offline voice features |
+| `ggml-base.en.bin` | ~148 MB | Bundled in the installer; more accurate voice recognition |
 
 ## Requirements on the target PC
 
@@ -31,8 +34,9 @@ Copy these to a USB drive or shared folder:
 
 ## Voice (speech-to-text) on the target PC
 
-Tiny is included and installed automatically. For higher accuracy, download
-Base, Small, or Medium from the model links in **Settings → Audio & Voice**.
+Tiny and Base are included and installed automatically; select Base in
+**Settings → Audio & Voice** for better accuracy. For higher accuracy still,
+download Small or Medium from the model links in **Settings → Audio & Voice**.
 Put the downloaded `.bin` file in `%APPDATA%\BibleLive\models\` and select
 that model in Settings.
 
@@ -53,4 +57,4 @@ npx tauri build          # installers in src-tauri/target/release/bundle/
 npx tauri build --no-bundle   # just the raw exe (development use)
 ```
 
-The installer compresses the 19 MB app down to ~5 MB.
+The installer is ~204 MB, mostly the two bundled voice models.
