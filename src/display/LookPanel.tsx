@@ -10,6 +10,12 @@ import {
   type ThemeTemplate,
 } from "./api";
 
+const FONT_GROUPS = [
+  ["In BibleLive, same on every PC (Twi and Ewe too)", FONT_OPTIONS.filter((f) => f.ours)],
+  ["From Windows, with Twi and Ewe letters", FONT_OPTIONS.filter((f) => !f.ours && !f.local)],
+  ["From Windows, English letters only", FONT_OPTIONS.filter((f) => f.local)],
+] as const;
+
 /** Fonts, colours and background of one display. Changes apply at once. */
 export default function LookPanel({
   view,
@@ -78,9 +84,9 @@ export default function LookPanel({
           value={style.fontFamily}
           onChange={(e) => update({ fontFamily: e.currentTarget.value })}
         >
-          {[true, false].map((full) => (
-            <optgroup key={String(full)} label={full ? "With ɛ, ɔ and all Twi and Ewe letters" : "English letters only"}>
-              {FONT_OPTIONS.filter((f) => !f.local === full).map((f) => (
+          {FONT_GROUPS.map(([label, fonts]) => (
+            <optgroup key={label} label={label}>
+              {fonts.map((f) => (
                 <option key={f.value} value={f.value} style={{ fontFamily: f.value }}>
                   {f.label}
                 </option>

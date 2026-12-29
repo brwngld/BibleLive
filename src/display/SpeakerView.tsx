@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { fontFor, type SlotView } from "./api";
+import { useFontsLoaded } from "./useFontsLoaded";
 import "./speaker.css";
 
 /**
@@ -55,6 +56,7 @@ function Clock() {
 function FitText({ lines, size }: { lines: string[]; size: number }) {
   const box = useRef<HTMLDivElement>(null);
   const text = lines.join("\n");
+  const fontsLoaded = useFontsLoaded();
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -75,7 +77,7 @@ function FitText({ lines, size }: { lines: string[]; size: number }) {
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text, size]);
+  }, [text, size, fontsLoaded]);
 
   return (
     <div ref={box} className="speaker-text">

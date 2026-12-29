@@ -1,0 +1,13 @@
+/* Free fonts that come with the app, unchanged. All have the Twi and Ewe
+   letters. Their licences are beside them in public/fonts. */
+@font-face { font-family: "Noto Sans"; src: url("/fonts/NotoSans.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Noto Serif"; src: url("/fonts/NotoSerif.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Montserrat"; src: url("/fonts/Montserrat.ttf"); font-weight: 100 900; }
+@font-face { font-family: "Andika"; src: url("/fonts/Andika-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Andika"; src: url("/fonts/Andika-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Charis SIL"; src: url("/fonts/CharisSIL-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Charis SIL"; src: url("/fonts/CharisSIL-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Fira Sans"; src: url("/fonts/FiraSans-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Fira Sans"; src: url("/fonts/FiraSans-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "Gentium Book Plus"; src: url("/fonts/GentiumBookPlus-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "Gentium Book Plus"; src: url("/fonts/GentiumBookPlus-Bold.ttf"); font-weight: 700; }

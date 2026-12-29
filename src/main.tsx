@@ -1,4 +1,5 @@
 import "./styles.css"; // first: page styles build on it
+import "./fonts.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { getCurrentWindow } from "@tauri-apps/api/window";

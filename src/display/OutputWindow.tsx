@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import { displayApi, fontFor, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
+import { useFontsLoaded } from "./useFontsLoaded";
 
 /**
  * Fullscreen output renderer for one Display Slot. The window label is
@@ -35,6 +36,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const [copying, setCopying] = useState(false);
   // The whole view while this display is the speaker's view, else null.
   const [speaker, setSpeaker] = useState<SlotView | null>(null);
+  const fontsLoaded = useFontsLoaded();
   const prevActive = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
   const scriptureRef = useRef<HTMLDivElement>(null);
@@ -160,7 +162,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         guard++;
       }
     });
-  }, [view, viewport, open]);
+  }, [view, viewport, open, fontsLoaded]);
 
   useEffect(() => {
     const win = getCurrentWindow();

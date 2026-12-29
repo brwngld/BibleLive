@@ -203,3 +203,11 @@ cross-references are left out, and Ewe book numbers are shown first ("1 Yohanes"
 The original work by Biblica, Inc. is available for free at www.biblica.com and
 open.bible. The files were made from the USFM downloads on eBible.org with
 `scripts/usfm_to_json.py`.
+
+## Fonts
+
+Andika, Charis SIL, Fira Sans, Gentium Book Plus, Montserrat, Noto Sans and
+Noto Serif come with the app, unchanged, under the
+[SIL Open Font License 1.1](https://openfontlicense.org). Each one's copyright and
+licence is beside it in `public/fonts`. The other fonts in the menu are the ones
+already on the PC.

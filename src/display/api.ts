@@ -120,11 +120,20 @@ export interface FontOption {
   label: string;
   /** For a font without those letters: the most similar one that has them. */
   local?: string;
+  /** Comes with the app (src/fonts.css), so it looks the same on every PC. */
+  ours?: boolean;
 }
 
-/** Fonts that come with Windows 10 and 11, so a look works on any PC. Book
+/** The app's own fonts, then ones that come with Windows 10 and 11. Book
  *  Antiqua comes with Office; without it, Palatino takes its place. */
 export const FONT_OPTIONS: FontOption[] = [
+  { value: "Andika, sans-serif", label: "Andika", ours: true },
+  { value: "'Charis SIL', serif", label: "Charis SIL", ours: true },
+  { value: "'Fira Sans', sans-serif", label: "Fira Sans", ours: true },
+  { value: "'Gentium Book Plus', serif", label: "Gentium Book Plus", ours: true },
+  { value: "Montserrat, sans-serif", label: "Montserrat", ours: true },
+  { value: "'Noto Sans', sans-serif", label: "Noto Sans", ours: true },
+  { value: "'Noto Serif', serif", label: "Noto Serif", ours: true },
   { value: "Arial, sans-serif", label: "Arial" },
   { value: "'Arial Black', Arial, sans-serif", label: "Arial Black", local: "'Segoe UI Black', 'Segoe UI', sans-serif" },
   { value: "Bahnschrift, 'Segoe UI', sans-serif", label: "Bahnschrift" },

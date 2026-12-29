@@ -396,6 +396,10 @@ function About({ run, onAction }: { run: Run; onAction: (a: MenuAction) => void 
         name="Bibles"
         hint="KJV, ASV and WEB are in the public domain. Asante Twi and Akuapem Twi: © 1996, 2020 Biblica, Inc. Ewe: © 1988, 2006, 2020 Biblica, Inc. The Twi and Ewe Bibles are used under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), with headings and notes left out. The originals are free at www.biblica.com and open.bible."
       />
+      <Setting
+        name="Fonts"
+        hint="Andika, Charis SIL, Fira Sans, Gentium Book Plus, Montserrat, Noto Sans and Noto Serif come with the app under the SIL Open Font License 1.1 (openfontlicense.org). © SIL International, The Mozilla Foundation and Telefonica S.A., The Montserrat.Git Project Authors and The Noto Project Authors."
+      />
       <Setting name="Keyboard shortcuts" hint="Also in the Menu at the bottom left.">
         <button onClick={() => onAction({ kind: "shortcuts" })}>Show shortcuts</button>
       </Setting>

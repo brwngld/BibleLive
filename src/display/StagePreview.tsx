@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { fontFor, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
+import { useFontsLoaded } from "./useFontsLoaded";
 
 /** Nothing loaded. A blanked display also has kind "blank" but keeps its title. */
 export function isEmpty(v: SlotView) {
@@ -22,6 +23,7 @@ export function slotLabel(v: SlotView) {
 export default function StagePreview({ view, aspect }: { view: SlotView; aspect: number }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
+  const fontsLoaded = useFontsLoaded();
   const c = view.content;
   const style = c.style;
   const hidden = c.kind === "blank";
@@ -55,7 +57,7 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
       size *= 0.94;
       apply();
     }
-  }, [c, share, width, hidden]);
+  }, [c, share, width, hidden, fontsLoaded]);
 
   if (view.speaker) {
     return (
