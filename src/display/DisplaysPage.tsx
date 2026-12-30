@@ -13,6 +13,7 @@ import PageError from "../PageError";
 import Icon from "../Icon";
 import Popover from "../Popover";
 import ContentPicker, { type PickerKind } from "./ContentPicker";
+import LyricLines from "./LyricLines";
 import LookPanel from "./LookPanel";
 import StagePreview, { isEmpty, slotLabel } from "./StagePreview";
 import "./displays.css";
@@ -376,6 +377,14 @@ function ShowPanel({
             </option>
           ))}
         </select>
+      </label>
+      <label>
+        Songs and hymns
+        <LyricLines view={view} run={run} />
+        <span className="hint">
+          Long verses are easier to read a few lines at a time. Next brings the following lines,
+          then the next part.
+        </span>
       </label>
       <label>
         Move to the next verse by itself

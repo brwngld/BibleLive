@@ -35,7 +35,8 @@ are designed-in (schemas, command bus) but shipped later.
 - [x] Per-slot mode: AUTO / MANUAL / LOCK; prev/next steps verses/stanzas;
       blank/unblank; one-next-from-blank restores content
 - [x] Content pickers: scripture search (reference or quote → verse on
-      screen), lyrics picker (song → stanza list), media file dialog
+      screen), jump to any song part (buttons, keys, phone), songs shown
+      whole or 4 or 2 lines at a time, lyrics picker (song → stanza list), media file dialog
 - [x] Voice SHOW integration: showing a suggestion pushes it onto Display 1
 - [x] Display Profiles: save current slot layout, one-click apply, delete
 - [x] ContentStore section retrieval: verses by key, song sections with

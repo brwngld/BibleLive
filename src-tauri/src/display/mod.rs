@@ -143,15 +143,40 @@ pub struct SectionedContent {
     /// means all (scripture, lyrics). Slides start at 1 and grow with
     /// Next — the line-by-line reveal.
     reveal: usize,
+    /// A line of the group on screen, when lyrics are shown a few lines at a
+    /// time (`SlotState::lyric_lines`).
+    line: usize,
+}
+
+/// Divide a part of `len` lines into groups of at most `at_once` (0 = all
+/// together), as (first line, line after the last). A single last line is not
+/// left alone when the group before it can spare one.
+fn line_groups(len: usize, at_once: usize) -> Vec<(usize, usize)> {
+    if at_once == 0 || len <= at_once {
+        return vec![(0, len)];
+    }
+    let mut groups: Vec<(usize, usize)> =
+        (0..len).step_by(at_once).map(|from| (from, (from + at_once).min(len))).collect();
+    if at_once > 2 && len % at_once == 1 {
+        let last = groups.len() - 1;
+        groups[last - 1].1 -= 1;
+        groups[last].0 -= 1;
+    }
+    groups
+}
+
+/// The key of a part without the "~2" that marks it sung again.
+fn part_key(key: &str) -> &str {
+    key.split_once('~').map_or(key, |(k, _)| k)
 }
 
 impl SectionedContent {
     pub fn new(item_id: String, kind: RenderKind, title: String, sections: Vec<LabeledSection>) -> Self {
-        Self { item_id, kind, title, sections, index: 0, reveal: usize::MAX }
+        Self { item_id, kind, title, sections, index: 0, reveal: usize::MAX, line: 0 }
     }
 
     pub fn with_index(item_id: String, kind: RenderKind, title: String, sections: Vec<LabeledSection>, index: usize) -> Self {
-        Self { item_id, kind, title, sections, index, reveal: usize::MAX }
+        Self { item_id, kind, title, sections, index, reveal: usize::MAX, line: 0 }
     }
 
     /// Slides start showing only the first line of the section.
@@ -164,6 +189,14 @@ impl SectionedContent {
         self.sections
             .get(self.index.min(self.sections.len().saturating_sub(1)))
             .map(|s| s.key.as_str())
+    }
+
+    /// The line groups of a section and which of them holds `line`.
+    fn groups(&self, index: usize, at_once: usize) -> (Vec<(usize, usize)>, usize) {
+        let at_once = if self.kind == RenderKind::Lyrics { at_once } else { 0 };
+        let groups = line_groups(self.sections[index].lines.len(), at_once);
+        let current = groups.iter().rposition(|g| g.0 <= self.line).unwrap_or(0);
+        (groups, current)
     }
 
     /// Jump to the section with this key (verse keys are identical across
@@ -249,7 +282,19 @@ pub struct SlotView {
     pub pair_version: Option<String>,
     /// Auto-advance interval in ms (0 = off).
     pub auto_advance_ms: u64,
+    /// Lines of a song shown at a time (0 = the whole part).
+    pub lyric_lines: u8,
+    /// The parts of the song or slide set, each once, to jump to.
+    pub parts: Vec<PartView>,
     pub content: SlotContentEvent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PartView {
+    pub key: String,
+    pub label: String,
+    pub current: bool,
 }
 
 /// What comes after the text on screen, for the speaker's view.
@@ -280,6 +325,8 @@ struct SlotState {
     pair_version: Option<String>,
     /// Auto-advance interval in ms (0 = off): step forward automatically.
     auto_advance_ms: u64,
+    /// Lines of a song shown at a time (0 = the whole part).
+    lyric_lines: u8,
 }
 
 impl Default for SlotState {
@@ -296,6 +343,7 @@ impl Default for SlotState {
             pair: None,
             pair_version: None,
             auto_advance_ms: 0,
+            lyric_lines: 0,
         }
     }
 }
@@ -351,11 +399,31 @@ fn view_of(slots: &[SlotState], slot: u8, active: u8, window_open: bool) -> Slot
         // Only the display being followed runs the timer, or two open
         // outputs would each step the passage.
         auto_advance_ms: if own.follow.is_some() { 0 } else { source.auto_advance_ms },
+        lyric_lines: source.lyric_lines,
+        parts: parts_of(source),
         content,
     }
 }
 
-/// What Next would bring: the slide's next line, or the next section.
+/// Scripture has none: a chapter is walked verse by verse.
+fn parts_of(state: &SlotState) -> Vec<PartView> {
+    let Some(SlotContent::Sections(c)) = &state.content else { return Vec::new() };
+    if c.kind == RenderKind::Scripture {
+        return Vec::new();
+    }
+    let current = c.current_key().map(part_key);
+    let mut parts: Vec<PartView> = Vec::new();
+    for s in &c.sections {
+        let key = part_key(&s.key);
+        if !parts.iter().any(|p| p.key == key) {
+            parts.push(PartView { key: key.into(), label: s.label.clone(), current: current == Some(key) });
+        }
+    }
+    parts
+}
+
+/// What Next would bring: the slide's next line, the song's next lines, or
+/// the next section.
 fn next_part(state: &SlotState) -> Option<NextPart> {
     let Some(SlotContent::Sections(c)) = &state.content else { return None };
     let current = c.sections.get(c.index)?;
@@ -366,10 +434,21 @@ fn next_part(state: &SlotState) -> Option<NextPart> {
             verses: Vec::new(),
         });
     }
-    c.sections.get(c.index + 1).map(|s| NextPart {
-        label: s.label.clone(),
-        lines: s.lines.clone(),
-        verses: s.verses.clone(),
+    let at_once = state.lyric_lines as usize;
+    let (groups, group) = c.groups(c.index, at_once);
+    if let Some(&(from, to)) = groups.get(group + 1) {
+        return Some(NextPart {
+            label: current.label.clone(),
+            lines: current.lines[from..to].to_vec(),
+            verses: Vec::new(),
+        });
+    }
+    let next = c.sections.get(c.index + 1)?;
+    let (_, to) = c.groups(c.index + 1, at_once).0[0];
+    Some(NextPart {
+        label: next.label.clone(),
+        lines: next.lines[..to].to_vec(),
+        verses: next.verses.clone(),
     })
 }
 
@@ -429,8 +508,12 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
             pair: None,
         },
         Some(SlotContent::Sections(c)) => {
-            let sec = &c.sections[c.index.min(c.sections.len() - 1)];
-            let shown = if c.reveal >= sec.lines.len() {
+            let index = c.index.min(c.sections.len() - 1);
+            let sec = &c.sections[index];
+            let (groups, group) = c.groups(index, state.lyric_lines as usize);
+            let shown = if groups.len() > 1 {
+                &sec.lines[groups[group].0..groups[group].1]
+            } else if c.reveal >= sec.lines.len() {
                 &sec.lines[..]
             } else {
                 &sec.lines[..c.reveal.max(1)]
@@ -446,6 +529,10 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                 let to = from + sec.verses.len().max(1) - 1;
                 let shown = if to > from { format!("{from}-{to}") } else { from.to_string() };
                 format!("{shown} of {}", count(&c.sections))
+            } else if groups.len() > 1 {
+                let (from, to) = groups[group];
+                let shown = if to - from > 1 { format!("lines {}-{to}", from + 1) } else { format!("line {to}") };
+                format!("{} of {} · {shown} of {}", index + 1, c.sections.len(), sec.lines.len())
             } else {
                 format!("{} of {}", c.index + 1, c.sections.len())
             };
@@ -461,7 +548,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                 video_path: None,
                 blank: false,
                 style: state.style.clone(),
-                has_next: c.index + 1 < c.sections.len(),
+                has_next: next_part(state).is_some(),
                 version: None,
                 pair: None,
             };
@@ -686,6 +773,23 @@ impl DisplayManager {
         slots[source].auto_advance_ms = ms;
     }
 
+    pub fn set_lyric_lines(&self, slot: u8, lines: u8) {
+        let mut slots = self.slots.lock();
+        let source = source_index(&slots, slot);
+        slots[source].lyric_lines = lines;
+    }
+
+    /// Load the saved "lines at a time" settings at startup (missing = all).
+    pub fn load_lyric_lines(&self, store: &ContentStore) {
+        for slot in 1..=SLOT_COUNT as u8 {
+            if let Ok(Some(raw)) = store.get_setting(&format!("display_lines_{slot}")) {
+                if let Ok(lines) = raw.parse::<u8>() {
+                    self.set_lyric_lines(slot, lines);
+                }
+            }
+        }
+    }
+
     /// Load persisted auto-advance settings at startup (missing keys = off).
     pub fn load_auto_advance(&self, store: &ContentStore) {
         for slot in 1..=SLOT_COUNT as u8 {
@@ -841,7 +945,36 @@ impl DisplayManager {
         slots[(slot as usize).clamp(1, SLOT_COUNT) - 1].degraded = degraded;
     }
 
-    /// Advance within the sectioned content. Slides reveal line by line:
+    /// Go to a part of the song or slide set, whatever is on screen now, and
+    /// bring a blanked display back. A part sung several times: the coming
+    /// one, so Next goes on from there. The part already on screen starts
+    /// again. False when there is no such part.
+    pub fn jump(&self, slot: u8, key: &str) -> bool {
+        let mut slots = self.slots.lock();
+        let source = source_index(&slots, slot);
+        let st = &mut slots[source];
+        let Some(SlotContent::Sections(c)) = &mut st.content else {
+            return false;
+        };
+        if c.kind == RenderKind::Scripture {
+            return false;
+        }
+        let places: Vec<usize> =
+            (0..c.sections.len()).filter(|&i| part_key(&c.sections[i].key) == key).collect();
+        let Some(&place) = places.iter().find(|&&i| i >= c.index).or(places.last()) else {
+            return false;
+        };
+        c.index = place;
+        c.line = 0;
+        if c.reveal != usize::MAX {
+            c.reveal = 1;
+        }
+        st.blank = false;
+        true
+    }
+
+    /// Advance within the sectioned content. Songs move by the lines shown at
+    /// a time. Slides reveal line by line:
     /// Next adds a line, then moves on; Prev takes a line back, then the
     /// previous slide's last reveal. The paired version (if any) follows
     /// verse-for-verse. Returns true if moved.
@@ -872,12 +1005,19 @@ impl DisplayManager {
                 return true;
             }
         }
+        let (groups, group) = c.groups(c.index.min(c.sections.len() - 1), st.lyric_lines as usize);
+        if let Some(g) = group.checked_add_signed(delta.signum() as isize).and_then(|g| groups.get(g)) {
+            c.line = g.0;
+            return delta != 0;
+        }
         let next = c.index as i32 + delta;
         if next < 0 || next >= c.sections.len() as i32 {
             return false;
         }
         c.index = next as usize;
-        c.reveal = if c.kind == RenderKind::Slide {
+        // Coming back to a part shows its last lines.
+        c.line = if delta < 0 { c.sections[c.index].lines.len().saturating_sub(1) } else { 0 };
+        c.reveal = if c.kind == RenderKind::Slide && c.reveal != usize::MAX {
             // Entering forward shows the first line; coming back shows the
             // whole slide (you were heading to the previous one).
             if delta < 0 { c.sections[c.index].lines.len().max(1) } else { 1 }
@@ -1283,6 +1423,113 @@ mod tests {
         assert!(mgr.step(1, 1));
         let ev = content_event(1, &mgr.slots.lock()[0]);
         assert_eq!(ev.label, "Slide 2", "Next jumps straight to the next slide");
+        assert!(mgr.step(1, -1));
+        let ev = content_event(1, &mgr.slots.lock()[0]);
+        assert_eq!(ev.lines.len(), 2, "still whole after moving between slides");
+    }
+
+    #[test]
+    fn long_verses_are_divided() {
+        assert_eq!(line_groups(4, 0), [(0, 4)]);
+        assert_eq!(line_groups(4, 4), [(0, 4)]);
+        assert_eq!(line_groups(8, 4), [(0, 4), (4, 8)]);
+        assert_eq!(line_groups(6, 4), [(0, 4), (4, 6)]);
+        assert_eq!(line_groups(5, 4), [(0, 3), (3, 5)], "no line left alone");
+        assert_eq!(line_groups(9, 4), [(0, 4), (4, 7), (7, 9)]);
+        assert_eq!(line_groups(3, 2), [(0, 2), (2, 3)]);
+        assert_eq!(line_groups(0, 2), [(0, 0)]);
+    }
+
+    /// Verse 1 (4 lines), Chorus (2), Verse 2 (4), Chorus again.
+    fn song() -> SectionedContent {
+        let part = |key: &str, label: &str, n: usize| {
+            let mut s = sec(key, label, "");
+            s.lines = (1..=n).map(|i| format!("{label} line {i}")).collect();
+            s
+        };
+        SectionedContent::new(
+            "song-x".into(),
+            RenderKind::Lyrics,
+            "Song".into(),
+            vec![
+                part("verse-1-1", "Verse 1", 4),
+                part("chorus-2", "Chorus", 2),
+                part("verse-2-3", "Verse 2", 4),
+                part("chorus-2~2", "Chorus", 2),
+            ],
+        )
+    }
+
+    #[test]
+    fn songs_step_a_few_lines_at_a_time() {
+        let mgr = DisplayManager::new();
+        mgr.set_follow(2, Some(1)).unwrap();
+        mgr.set_speaker(2, true);
+        mgr.set_lyric_lines(1, 2);
+        mgr.set_sections(1, song());
+        let first = |slot: usize| mgr.slots()[slot - 1].content.lines[0].clone();
+        let v = mgr.slots().swap_remove(1);
+        assert_eq!(v.content.lines, ["Verse 1 line 1", "Verse 1 line 2"]);
+        assert_eq!(v.content.page.as_deref(), Some("1 of 4 · lines 1-2 of 4"));
+        assert_eq!(v.next.unwrap().lines, ["Verse 1 line 3", "Verse 1 line 4"]);
+        let mut seen = vec![first(1)];
+        while mgr.slots()[0].content.has_next {
+            assert!(mgr.step(1, 1));
+            seen.push(first(1));
+        }
+        assert_eq!(
+            seen,
+            ["Verse 1 line 1", "Verse 1 line 3", "Chorus line 1", "Verse 2 line 1", "Verse 2 line 3", "Chorus line 1"]
+        );
+        assert!(!mgr.step(1, 1), "the song ends there");
+        assert!(mgr.step(1, -1));
+        assert_eq!(first(1), "Verse 2 line 3", "back to the last lines of the verse");
+
+        // Changing the setting keeps the lines being sung on screen.
+        mgr.set_lyric_lines(1, 0);
+        assert_eq!(mgr.slots()[0].content.lines.len(), 4);
+        mgr.set_lyric_lines(1, 2);
+        assert_eq!(first(1), "Verse 2 line 3");
+
+        // Scripture and slides are not divided.
+        mgr.set_sections(1, scripture("bible-kjv-john", "John (KJV)", &["john.3.16"], 0));
+        assert_eq!(mgr.slots()[0].content.page.as_deref(), Some("1 of 1"));
+        assert!(mgr.slots()[0].parts.is_empty() && !mgr.jump(1, "john.3.16"));
+    }
+
+    #[test]
+    fn jumping_to_a_part() {
+        let mgr = DisplayManager::new();
+        mgr.set_lyric_lines(1, 2);
+        mgr.set_sections(1, song());
+        let at = || {
+            let v = mgr.slots().swap_remove(0);
+            let on: Vec<_> = v.parts.iter().filter(|p| p.current).map(|p| p.label.clone()).collect();
+            (v.content.page.unwrap_or_default(), on.concat())
+        };
+        let labels: Vec<_> = mgr.slots()[0].parts.iter().map(|p| p.label.clone()).collect();
+        assert_eq!(labels, ["Verse 1", "Chorus", "Verse 2"], "each part once");
+        assert!(mgr.jump(1, "verse-2-3"));
+        assert_eq!(at(), ("3 of 4 · lines 1-2 of 4".into(), "Verse 2".into()));
+        assert!(mgr.jump(1, "chorus-2"));
+        assert_eq!(at(), ("4 of 4".into(), "Chorus".into()), "the chorus that comes next");
+        assert!(mgr.jump(1, "verse-1-1"));
+        mgr.step(1, 1);
+        mgr.set_blank(1, true);
+        assert!(mgr.jump(1, "verse-1-1"), "the same part starts again, also from blank");
+        assert_eq!(at(), ("1 of 4 · lines 1-2 of 4".into(), "Verse 1".into()));
+        assert!(mgr.jump(1, "chorus-2"));
+        assert_eq!(at().0, "2 of 4");
+        assert!(!mgr.jump(1, "bridge-9"));
+    }
+
+    #[test]
+    fn lyric_lines_are_remembered() {
+        let store = test_store("lyric-lines");
+        store.set_setting("display_lines_2", "4").unwrap();
+        let mgr = DisplayManager::new();
+        mgr.load_lyric_lines(&store);
+        assert_eq!((mgr.slots()[0].lyric_lines, mgr.slots()[1].lyric_lines), (0, 4));
     }
 
     #[test]

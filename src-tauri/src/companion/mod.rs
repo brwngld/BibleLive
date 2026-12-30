@@ -767,6 +767,13 @@ fn run_command(app: &AppHandle, body: &str) -> String {
                 err("slot out of range")
             }
         }
+        "jump" => {
+            let (Some(slot @ 1..=5), Some(key)) = (cmd.slot, cmd.key) else { return err("slot and key required") };
+            if mgr.jump(slot, &key) {
+                display::emit_slot(app, slot, mgr.inner());
+            }
+            ok()
+        }
         "blank" => {
             let Some(slot) = cmd.slot else { return err("slot required") };
             let blank = cmd.value.and_then(|v| v.as_bool()).unwrap_or(true);

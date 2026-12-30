@@ -59,6 +59,9 @@
   #now .label { margin-top: 10px; font: 700 0.95rem Georgia, serif; }
   #where { display: flex; justify-content: space-between; gap: 10px; min-height: 1.4em; margin: 8px 0 10px; }
   #blankAll { width: 100%; }
+  #parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin-bottom: 10px; }
+  #parts button { min-height: 48px; padding: 6px; background: var(--surface); overflow-wrap: anywhere; }
+  #parts button[aria-pressed="true"] { background: var(--control); box-shadow: inset 0 -3px var(--amber); }
 
   section { margin-top: 28px; }
   section > * + * { margin-top: 10px; }
@@ -96,6 +99,7 @@
   <div id="tabs" role="group" aria-label="Active display"></div>
   <div id="now"></div>
   <div id="where" class="soft"><span id="same"></span><span id="page"></span></div>
+  <div id="parts" role="group" aria-label="Go to a part"></div>
   <button id="blankAll" class="danger">Blank all displays</button>
 
   <section>
@@ -225,6 +229,12 @@ function render() {
   }
   $('same').textContent = s.follow ? (s.speaker ? 'Speaker’s view of display ' : 'Same as display ') + s.follow : '';
   $('page').textContent = !isEmpty(s) && c.page || '';
+  $('parts').hidden = s.parts.length < 2;
+  $('parts').replaceChildren(...s.parts.map((p) => {
+    const b = button(p.label, '', () => cmd('jump', { slot: s.slot, key: p.key }));
+    b.setAttribute('aria-pressed', p.current);
+    return b;
+  }));
   $('prev').disabled = isBlank(s);
   $('next').disabled = !c.hasNext;
   $('blank').disabled = isEmpty(s);

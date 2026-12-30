@@ -1068,6 +1068,27 @@ pub fn companion_set_view_slot(
     handle.set_view_slot(store.inner(), slot)
 }
 
+/// How many lines of a song a display shows at a time (0 = the whole part).
+#[tauri::command(async)]
+pub fn set_slot_lyric_lines(
+    app: tauri::AppHandle,
+    mgr: State<'_, DisplayManager>,
+    store: State<'_, ContentStore>,
+    slot: u8,
+    lines: u8,
+) -> Result<(), String> {
+    if !(1..=5).contains(&slot) {
+        return Err("slot must be 1-5".into());
+    }
+    if ![0, 2, 4].contains(&lines) {
+        return Err(format!("unsupported number of lines: {lines} (use 0/2/4)"));
+    }
+    let slot = mgr.source_of(slot);
+    mgr.set_lyric_lines(slot, lines);
+    display::emit_slot(&app, slot, mgr.inner());
+    store.set_setting(&format!("display_lines_{slot}"), &lines.to_string()).map_err(|e| e.to_string())
+}
+
 /// Per-display passage auto-advance: Off or an interval in seconds. The
 /// output window steps forward on that interval and stops at the end of
 /// the passage.
@@ -1229,6 +1250,14 @@ pub fn slot_step(
     mgr.step(slot, delta);
     display::emit_slot(&app, slot, &mgr);
     Ok(())
+}
+
+/// Go to a part of the song or slide set on a display.
+#[tauri::command]
+pub fn slot_jump(app: tauri::AppHandle, mgr: State<'_, DisplayManager>, slot: u8, key: String) {
+    if mgr.jump(slot, &key) {
+        display::emit_slot(&app, slot, &mgr);
+    }
 }
 
 // ---- Service Control --------------------------------------------------------

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { displayApi, fontFor, onDisplayUpdate, type SlotContent, type SlotView } from "./api";
+import { displayApi, fontFor, onDisplayUpdate, partForKey, type Part, type SlotContent, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 import { useFontsLoaded } from "./useFontsLoaded";
 import VerseText from "./VerseText";
@@ -37,6 +37,8 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const [copying, setCopying] = useState(false);
   // The whole view while this display is the speaker's view, else null.
   const [speaker, setSpeaker] = useState<SlotView | null>(null);
+  // The parts of the song on screen, for the keys that jump to them.
+  const parts = useRef<Part[]>([]);
   const fontsLoaded = useFontsLoaded();
   const prevActive = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -53,6 +55,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
       setAutoAdvanceMs(v.autoAdvanceMs ?? 0);
       setCopying(v.follow !== null);
       setSpeaker(v.speaker ? v : null);
+      parts.current = v.parts;
       if (v.active && !prevActive.current) {
         setToast(`Display ${slot} is active — Ctrl+Alt+←/→ step it`);
         window.clearTimeout(toastTimer.current);
@@ -68,6 +71,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
         setAutoAdvanceMs(mine.autoAdvanceMs ?? 0);
         setCopying(mine.follow !== null);
         setSpeaker(mine.speaker ? mine : null);
+        parts.current = mine.parts;
         prevActive.current = mine.active;
       }
     }).catch(console.error);
@@ -197,6 +201,10 @@ export default function OutputWindow({ slot }: { slot: number }) {
         case "F11":
           win.setFullscreen(false).catch(() => {});
           break;
+        default: {
+          const part = partForKey(e, parts.current);
+          if (part) displayApi.jump(slot, part.key).catch(console.error);
+        }
       }
     };
     window.addEventListener("keydown", onKey);

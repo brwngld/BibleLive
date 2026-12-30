@@ -173,6 +173,32 @@ export function fontFor(chosen: string, c: SlotContent): string {
   return FONT_OPTIONS.find((f) => firstFont(f.value) === name)?.local ?? chosen;
 }
 
+export interface Part {
+  key: string;
+  label: string;
+  current: boolean;
+}
+
+/** The key that jumps to each part: 2 for "Verse 2", else the first letter of
+ *  its name, so C is the chorus. Parts without numbers count from 1. M is
+ *  taken: it moves a full-screen output to the next screen. */
+export function partKeys(parts: Part[]): string[] {
+  const used = new Set(["M"]);
+  const take = (k?: string) => (k && !used.has(k) ? (used.add(k), k) : "");
+  const verse = (p: Part) => /^(?:verse|stanza|slide|section|v)?\s*([1-9])$/i.exec(p.label.trim())?.[1];
+  const keys = parts.map((p) => take(verse(p)));
+  const counted = keys.some(Boolean);
+  return keys.map(
+    (k, i) => k || (counted ? "" : take(i < 9 ? String(i + 1) : "")) || take(/^[a-z]/i.exec(parts[i].label.trim())?.[0].toUpperCase()),
+  );
+}
+
+/** The part a key press asks for, if any. */
+export function partForKey(e: KeyboardEvent, parts: Part[]): Part | undefined {
+  if (e.ctrlKey || e.altKey || e.metaKey || parts.length < 2) return undefined;
+  return parts[partKeys(parts).indexOf(e.key.toUpperCase())];
+}
+
 export interface SlotView {
   slot: number;
   monitor: string | null;
@@ -191,6 +217,10 @@ export interface SlotView {
   pairVersion: string | null;
   /** Auto-advance interval in ms (0 = off). */
   autoAdvanceMs: number;
+  /** Lines of a song shown at a time (0 = the whole part). */
+  lyricLines: number;
+  /** The parts of the song or slide set, each once; empty for anything else. */
+  parts: Part[];
   content: SlotContent;
 }
 
@@ -230,6 +260,8 @@ export const displayApi = {
     invoke("set_slot_section", { input: { slot, itemId, key } }),
   setMedia: (slot: number, input: { title?: string; imagePath?: string; videoPath?: string }) =>
     invoke("set_slot_media", { input: { slot, ...input } }),
+  setLyricLines: (slot: number, lines: number) => invoke("set_slot_lyric_lines", { slot, lines }),
+  jump: (slot: number, key: string) => invoke("slot_jump", { slot, key }),
   step: (slot: number, delta: number) => invoke("slot_step", { slot, delta }),
   moveToNextMonitor: (slot: number) => invoke("move_slot_output_to_next_monitor", { slot }),
   setStyle: (slot: number, style: SlotStyle) => invoke("set_slot_style", { slot, style }),

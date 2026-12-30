@@ -150,6 +150,7 @@ pub fn run() {
                 mgr.load_styles(&store);
                 mgr.load_pair_versions(&store);
                 mgr.load_auto_advance(&store);
+                mgr.load_lyric_lines(&store);
                 mgr.load_follows(&store);
             }
 
@@ -328,6 +329,7 @@ pub fn run() {
             commands::set_slot_pair,
             commands::set_slot_follow,
             commands::set_slot_auto_advance,
+            commands::set_slot_lyric_lines,
             commands::start_companion,
             commands::stop_companion,
             commands::companion_status,
@@ -338,6 +340,7 @@ pub fn run() {
             commands::set_slot_section,
             commands::set_slot_media,
             commands::slot_step,
+            commands::slot_jump,
             commands::set_slot_style,
             commands::list_theme_templates,
             commands::save_theme_template,

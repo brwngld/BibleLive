@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { queueApi, serviceApi, type QueueEntry, type SessionMeta } from "./api";
 import * as lib from "../library/api";
 import { firstPart, groupByBook, hasNumber } from "../library/songs";
@@ -7,7 +7,8 @@ import { voiceApi } from "../voice/api";
 import HeardList from "../voice/HeardList";
 import ListenMode from "../voice/ListenMode";
 import { useSuggestions } from "../voice/useSuggestions";
-import { displayApi, onDisplayUpdate, type MonitorInfo, type SlotView } from "../display/api";
+import LyricLines from "../display/LyricLines";
+import { displayApi, onDisplayUpdate, partForKey, partKeys, type MonitorInfo, type SlotView } from "../display/api";
 import Announce from "./Announce";
 import Icon from "../Icon";
 import PageError from "../PageError";
@@ -109,6 +110,27 @@ export default function LivePage() {
   const monitor =
     monitors.find((m) => m.name === active?.monitor) ?? monitors.find((m) => m.isPrimary);
   const aspect = monitor ? monitor.width / monitor.height : 16 / 9;
+  const parts = active?.parts ?? [];
+  const keys = partKeys(parts);
+
+  // Keys for the operator's free hand, unless something is being typed.
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  onKey.current = (e) => {
+    const at = e.target as HTMLElement;
+    if (!active || at.closest("input, select, textarea, .modal-backdrop") || document.querySelector(".modal-backdrop")) return;
+    const part = partForKey(e, active.parts);
+    const step = e.ctrlKey || e.altKey || e.metaKey ? 0 : ({ ArrowRight: 1, ArrowLeft: -1 } as Record<string, number>)[e.key] ?? 0;
+    if (part) run(() => displayApi.jump(slot, part.key));
+    else if (step === 1 ? active.content.hasNext : step && !active.blank) run(() => displayApi.step(slot, step));
+    else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, []);
+
   const allBlank = slots.length > 0 && slots.every((s) => s.blank);
   const startService = () =>
     run(async () => {
@@ -244,6 +266,26 @@ export default function LivePage() {
                 <Icon name="screen" />
                 {opening ? "Opening…" : active.windowOpen ? "Close output" : "Open output"}
               </button>
+            </div>
+          )}
+
+          {active && parts.length > 1 && (
+            <div className="parts">
+              <div className="part-list" role="group" aria-label="Go to a part">
+                {parts.map((p, i) => (
+                  <button
+                    key={p.key}
+                    aria-pressed={p.current}
+                    aria-label={p.label}
+                    title={keys[i] && `Press ${keys[i]}`}
+                    onClick={() => run(() => displayApi.jump(slot, p.key))}
+                  >
+                    {p.label}
+                    {keys[i] && <kbd>{keys[i]}</kbd>}
+                  </button>
+                ))}
+              </div>
+              {(active.content.kind === "lyrics" || active.blank) && <LyricLines view={active} run={run} />}
             </div>
           )}
 
