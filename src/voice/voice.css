@@ -14,4 +14,8 @@
 .transcript li { display: grid; grid-template-columns: 64px minmax(0, 68ch); margin-bottom: 10px; font-size: 1.07rem; line-height: 1.55; }
 .transcript time { color: var(--soft); font-size: 0.87rem; line-height: 1.9; }
 .transcript .partial { color: var(--soft); }
+.transcript .online {
+  margin-right: 8px; padding: 1px 7px; border-radius: 4px;
+  background: var(--control); color: var(--soft); font-size: 0.8rem;
+}
 .earlier li { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--line); }

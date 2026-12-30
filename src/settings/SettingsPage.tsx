@@ -13,6 +13,7 @@ import {
   voiceApi,
   type AudioDeviceInfo,
   type AudioTestResult,
+  type OnlineStatus,
   type VoiceConfig,
 } from "../voice/api";
 import "./settings.css";
@@ -83,7 +84,12 @@ export default function SettingsPage({
         </nav>
         <div className="settings-body">
           <h2>{SECTIONS.find(([id]) => id === section)?.[1]}</h2>
-          {section === "sound" && <Sound run={run} />}
+          {section === "sound" && (
+            <>
+              <Sound run={run} />
+              <TwiListening run={run} />
+            </>
+          )}
           {section === "test" && <MicTest run={run} />}
           {section === "displays" && (
             <>
@@ -262,6 +268,98 @@ function Sound({ run }: { run: Run }) {
           <option value="3000">Every 3 seconds</option>
           <option value="4000">Every 4 seconds</option>
         </select>
+      </Setting>
+    </>
+  );
+}
+
+/** Listening for Twi through Google's Gemini. Off unless it is turned on here. */
+function TwiListening({ run }: { run: Run }) {
+  const [status, setStatus] = useState<OnlineStatus | null>(null);
+  const [key, setKey] = useState("");
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    run(async () => setStatus(await voiceApi.online()));
+  }, [run]);
+  if (!status) return null;
+
+  const saveKey = () =>
+    run(async () => {
+      setChecking(true);
+      try {
+        setStatus(await voiceApi.saveOnlineKey(key));
+        setKey("");
+      } finally {
+        setChecking(false);
+      }
+    });
+
+  return (
+    <>
+      <Setting
+        name="Listen for Twi (online)"
+        hint={
+          <>
+            Also finds verses named or read in Twi, or in Twi and English together. While the app
+            listens, what the microphone hears is sent to Google. It needs the internet, about 150
+            MB for an hour of speech, and Google may charge for it. English listening stays on this
+            PC and is not affected.
+          </>
+        }
+      >
+        <select
+          aria-label="Listen for Twi (online)"
+          value={status.enabled ? "on" : "off"}
+          disabled={!status.hasKey}
+          onChange={(e) => {
+            const on = e.currentTarget.value === "on";
+            run(async () => setStatus(await voiceApi.setOnline(on)));
+          }}
+        >
+          <option value="off">Off</option>
+          <option value="on">On</option>
+        </select>
+        {!status.hasKey && <p className="hint">Save a Gemini key below to turn this on.</p>}
+        {status.problem && (
+          <p className="hint">
+            <span className="warn-text">{status.problem}</span>
+          </p>
+        )}
+      </Setting>
+      <Setting
+        name="Gemini key"
+        hint={
+          <>
+            Your own key from{" "}
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">
+              Google AI Studio
+            </a>
+            . It is stored encrypted on this PC and left out of backups. With a free key, Google may
+            use the sound to improve its products.
+          </>
+        }
+      >
+        {status.hasKey ? (
+          <>
+            <p>A key is saved.</p>
+            <button onClick={() => run(async () => setStatus(await voiceApi.removeOnlineKey()))}>
+              Remove key
+            </button>
+          </>
+        ) : (
+          <>
+            <input
+              type="password"
+              aria-label="Gemini key"
+              autoComplete="off"
+              value={key}
+              onChange={(e) => setKey(e.currentTarget.value)}
+            />
+            <button disabled={!key.trim() || checking} onClick={saveKey}>
+              {checking ? "Checking…" : "Check and save"}
+            </button>
+          </>
+        )}
       </Setting>
     </>
   );

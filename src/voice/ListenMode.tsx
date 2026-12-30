@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { voiceApi } from "./api";
+import { onOnlineStatus, voiceApi, type OnlineStatus } from "./api";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 
@@ -37,8 +37,12 @@ export function AutoTarget({ run }: { run: Run }) {
 /** How much the app may do with what it hears. */
 export default function ListenMode({ run, explain }: { run: Run; explain?: boolean }) {
   const [mode, setMode] = useState("assisted");
+  const [online, setOnline] = useState<OnlineStatus | null>(null);
   useEffect(() => {
     run(async () => setMode(await voiceApi.getMode()));
+    run(async () => setOnline(await voiceApi.online()));
+    const status = onOnlineStatus(setOnline);
+    return () => void status.then((off) => off());
   }, [run]);
   return (
     <>
@@ -55,6 +59,17 @@ export default function ListenMode({ run, explain }: { run: Run; explain?: boole
         ))}
       </div>
       {explain && <p className="hint">{MODES.find(([id]) => id === mode)?.[2]}</p>}
+      {online?.enabled && (
+        <p className="hint" role="status">
+          {online.problem ? (
+            <span className="warn-text">
+              Twi listening has paused. {online.problem} English listening continues.
+            </span>
+          ) : (
+            "Twi listening is on. Speech is sent to Google while the app listens."
+          )}
+        </p>
+      )}
       {mode === "automatic" && (
         <label className="inline">
           Shows on

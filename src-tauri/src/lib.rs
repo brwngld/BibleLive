@@ -36,6 +36,7 @@ mod commands;
 mod content;
 mod display;
 mod intelligence;
+mod online;
 mod session;
 mod stt;
 #[cfg(test)]
@@ -133,6 +134,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(session::ServiceState::new()))
         .manage(audio::CaptureManager::new())
         .manage(commands::SttHolder::default())
+        .manage(std::sync::Arc::new(online::Online::load(&content::data_dir())))
         .manage(std::sync::Arc::new(commands::AutoShowUndo::default()))
         .manage(companion::CompanionHandle::default())
         .manage(display::DisplayManager::new())
@@ -307,6 +309,10 @@ pub fn run() {
             commands::model_status,
             commands::get_stt_model,
             commands::set_stt_model,
+            commands::get_online_listening,
+            commands::set_online_listening,
+            commands::save_online_key,
+            commands::remove_online_key,
             commands::get_voice_auto_target,
             commands::set_voice_auto_target,
             commands::run_voice_diagnostics,

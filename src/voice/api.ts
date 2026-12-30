@@ -27,10 +27,13 @@ export interface AudioTestResult {
 
 export interface Suggestion {
   id: string;
-  kind: "reference" | "quote";
+  /** "online": from online listening, so without a measure of how sure it is. */
+  kind: "reference" | "quote" | "online";
   label: string;
   itemId: string;
   sectionKey: string;
+  /** What Show puts up: the verse, or the whole range it starts. */
+  showKey: string;
   confidence: number;
   status: "pending" | "shown" | "ignored";
   /** Actual text that would be projected — verify before SHOW. */
@@ -41,6 +44,13 @@ export interface ModelStatus {
   path: string;
   exists: boolean;
   sizeMb: number | null;
+}
+
+/** Twi listening through Google. The key itself never comes back to a page. */
+export interface OnlineStatus {
+  enabled: boolean;
+  hasKey: boolean;
+  problem: string | null;
 }
 
 export const voiceApi = {
@@ -60,6 +70,10 @@ export const voiceApi = {
   modelStatus: () => invoke<ModelStatus>("model_status"),
   sttModel: () => invoke<string>("get_stt_model"),
   setSttModel: (model: string) => invoke("set_stt_model", { model }),
+  online: () => invoke<OnlineStatus>("get_online_listening"),
+  setOnline: (on: boolean) => invoke<OnlineStatus>("set_online_listening", { on }),
+  saveOnlineKey: (key: string) => invoke<OnlineStatus>("save_online_key", { key }),
+  removeOnlineKey: () => invoke<OnlineStatus>("remove_online_key"),
   /** "auto" (first AUTO slot) or a pinned "1".."5". */
   autoTarget: () => invoke<string>("get_voice_auto_target"),
   setAutoTarget: (target: string) => invoke("set_voice_auto_target", { target }),
@@ -106,6 +120,14 @@ export function onTranscript(cb: (e: TranscriptEvent) => void): Promise<Unlisten
 }
 export function onPartialTranscript(cb: (e: TranscriptEvent) => void): Promise<UnlistenFn> {
   return listen<TranscriptEvent>("voice-transcript-partial", (ev) => cb(ev.payload));
+}
+
+/** The same sentence as online listening heard it, a few seconds later. */
+export function onOnlineTranscript(cb: (e: TranscriptEvent) => void): Promise<UnlistenFn> {
+  return listen<TranscriptEvent>("voice-online", (ev) => cb(ev.payload));
+}
+export function onOnlineStatus(cb: (s: OnlineStatus) => void): Promise<UnlistenFn> {
+  return listen<OnlineStatus>("voice-online-status", (ev) => cb(ev.payload));
 }
 
 export function onSuggestion(cb: (e: SuggestionEvent) => void): Promise<UnlistenFn> {

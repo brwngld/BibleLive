@@ -350,6 +350,8 @@ fn patterns() -> &'static Patterns {
 /// Below this a reference is a guess at what was meant: it may be offered on
 /// a card, but never shows live or projects itself.
 const SURE_REFERENCE: f32 = 0.8;
+/// Below what Automatic mode shows by itself (`AUTO_SHOW_CONFIDENCE`).
+const ONLINE_CONFIDENCE: f32 = 0.7;
 
 /// The part of an unfinished sentence that can be trusted. A number at the
 /// very end may be cut short: "verse thirty-one" is heard as "verse 13"
@@ -776,7 +778,7 @@ impl LiveMatcher {
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
     pub id: String,
-    pub kind: String, // "reference" | "quote"
+    pub kind: String, // "reference" | "quote" | "online"
     pub label: String,
     pub item_id: String,
     pub section_key: String,
@@ -903,6 +905,58 @@ pub fn chapter_suggestion(
         })
 }
 
+/// A Bible passage named by online listening. Verse 0 means the whole chapter.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+pub struct Passage {
+    pub book: String,
+    pub chapter: u32,
+    pub verse: u32,
+    #[serde(default)]
+    pub verse_end: u32,
+}
+
+/// Cards for what online listening heard. The reference is checked against
+/// the Bible here and the words come from it. They are never sure enough to
+/// show themselves: a person always decides.
+pub fn online_suggestions(
+    store: &ContentStore,
+    service: &ServiceState,
+    passages: &[Passage],
+) -> Vec<Suggestion> {
+    let mut out = Vec::new();
+    for p in passages.iter().take(3) {
+        let Some(book) = resolve_book(&p.book) else { continue };
+        let r = Reference {
+            book,
+            chapter: p.chapter,
+            verse: (p.verse > 0).then_some(p.verse),
+            verse_end: (p.verse > 0 && p.verse_end > p.verse).then_some(p.verse_end),
+            confidence: ONLINE_CONFIDENCE,
+        };
+        let slug = canonical_book_slug(&r.book);
+        let item_id = format!("bible-kjv-{slug}");
+        let section_key = format!("{slug}.{}.{}", r.chapter, p.verse.max(1));
+        let show_key = r.range_key().unwrap_or_else(|| section_key.clone());
+        if section_preview(store, &item_id, &section_key).is_empty()
+            || service.already_offered(&item_id, &section_key)
+        {
+            continue; // no such verse, or English listening found it too
+        }
+        out.extend(service.upsert_suggestion(Suggestion {
+            id: new_id(),
+            kind: "online".into(),
+            label: r.label(),
+            preview: section_preview(store, &item_id, &show_key),
+            item_id,
+            section_key,
+            show_key,
+            confidence: r.confidence,
+            status: "pending".into(),
+        }));
+    }
+    out
+}
+
 fn new_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -925,6 +979,30 @@ mod tests {
             crate::content::ContentStore::open_at(std::env::temp_dir().join("bl-preview-test"))
                 .expect("open test store")
         })
+    }
+
+    /// Online listening only ever points at verses that exist, never repeats
+    /// what is already offered or was just decided, and never shows itself.
+    #[test]
+    fn online_passages_become_cards() {
+        let store = test_store();
+        let service = ServiceState::new();
+        let p = |book: &str, chapter, verse, verse_end| Passage { book: book.into(), chapter, verse, verse_end };
+        let labels = |v: Vec<Suggestion>| v.into_iter().map(|s| s.label).collect::<Vec<_>>();
+
+        let cards = online_suggestions(store, &service, &[p("John", 3, 16, 18)]);
+        assert_eq!((cards[0].label.as_str(), cards[0].show_key.as_str()), ("John 3:16-18", "john.3.16-18"));
+        assert!(cards[0].preview.contains("God so loved") && cards[0].confidence < 0.75);
+        assert!(online_suggestions(store, &service, &[p("John", 3, 16, 0)]).is_empty(), "already on a card");
+        service.resolve_suggestion(&cards[0].id, "ignored");
+        service.clear_utterance_suppressions();
+        assert!(online_suggestions(store, &service, &[p("John", 3, 16, 0)]).is_empty(), "just ignored");
+
+        assert_eq!(labels(online_suggestions(store, &service, &[p("Psalm", 23, 0, 0)])), ["Psalms 23"]);
+        assert_eq!(labels(online_suggestions(store, &service, &[p("1 Corinthians", 13, 4, 2)])), ["1 Corinthians 13:4"]);
+        for wrong in [p("John", 3, 99, 0), p("John", 40, 1, 0), p("Yohane", 3, 16, 0), p("", 0, 0, 0)] {
+            assert!(online_suggestions(store, &service, &[wrong.clone()]).is_empty(), "{wrong:?}");
+        }
     }
 
     #[test]

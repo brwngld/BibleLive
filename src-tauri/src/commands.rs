@@ -1518,6 +1518,7 @@ fn rand_hint(n: u128) -> u128 {
 
 use crate::audio::{self, AudioDeviceInfo, AudioTestResult, VoiceConfig};
 use crate::intelligence::{self, Suggestion};
+use crate::online::{self, Online};
 use crate::session::{ListenMode, ServiceState};
 use crate::stt::SttEngine;
 use parking_lot::Mutex;
@@ -1653,6 +1654,65 @@ pub async fn set_stt_model(
 }
 
 #[tauri::command]
+pub fn get_online_listening(online: State<'_, Arc<Online>>) -> online::Status {
+    online.status()
+}
+
+#[tauri::command]
+pub fn set_online_listening(online: State<'_, Arc<Online>>, on: bool) -> Result<online::Status, String> {
+    online.set_enabled(on)?;
+    Ok(online.status())
+}
+
+#[tauri::command]
+pub async fn save_online_key(online: State<'_, Arc<Online>>, key: String) -> Result<online::Status, String> {
+    let online = online.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || online.save_key(&key).map(|_| online.status()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub fn remove_online_key(online: State<'_, Arc<Online>>) -> Result<online::Status, String> {
+    online.remove_key()?;
+    Ok(online.status())
+}
+
+/// Lets online listening hear a finished sentence too, beside the local
+/// engine and without holding it up.
+fn hear_online(
+    app: &tauri::AppHandle,
+    online: &Arc<Online>,
+    store: &ContentStore,
+    service: &Arc<ServiceState>,
+    samples: &[f32],
+) {
+    if !online.status().enabled {
+        return;
+    }
+    let (app, online, store, service) = (app.clone(), online.clone(), store.clone(), service.clone());
+    let samples = samples.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some((result, changed)) = online.hear(&samples) else { return };
+        if changed {
+            let _ = app.emit("voice-online-status", online.status());
+        }
+        match result {
+            Ok(heard) => {
+                if !heard.text.trim().is_empty() {
+                    let _ = app.emit("voice-online", TranscriptPayload { text: heard.text });
+                }
+                for suggestion in intelligence::online_suggestions(&store, &service, &heard.passages) {
+                    let mode = service.mode().as_str().to_string();
+                    let _ = app.emit("voice-suggestion", SuggestionPayload { suggestion, mode });
+                }
+            }
+            Err(p) => eprintln!("online listening: {}", p.message()),
+        }
+    });
+}
+
+#[tauri::command]
 pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
     audio::list_input_devices()
 }
@@ -1771,7 +1831,9 @@ pub async fn start_listening(
     disp: State<'_, DisplayManager>,
     auto_undo: State<'_, std::sync::Arc<AutoShowUndo>>,
     stt: State<'_, SttHolder>,
+    online: State<'_, Arc<Online>>,
 ) -> Result<(), String> {
+    let online = online.inner().clone();
     let engine = stt.get_or_load(store.inner())?;
     let config = get_voice_config(store.clone()).await?;
     let auto_target = get_voice_auto_target(store.clone()).await?;
@@ -1793,6 +1855,9 @@ pub async fn start_listening(
     mgr.start(
         &config,
         move |ev| {
+        if let audio::AudioEvent::Final(samples) = &ev {
+            hear_online(&app_handle, &online, &store_clone, &service_clone, samples);
+        }
         let engine = engine.clone();
         let app = app_handle.clone();
         let store = store_clone.clone();

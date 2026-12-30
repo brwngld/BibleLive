@@ -5,7 +5,7 @@ import PageError from "../PageError";
 import HeardList from "./HeardList";
 import ListenMode from "./ListenMode";
 import { useSuggestions } from "./useSuggestions";
-import { onLevel, onPartialTranscript, onTranscript, voiceApi, type ModelStatus } from "./api";
+import { onLevel, onOnlineTranscript, onPartialTranscript, onTranscript, voiceApi, type ModelStatus } from "./api";
 import "./voice.css";
 
 /**
@@ -17,7 +17,7 @@ export default function VoicePage() {
   const [listening, setListening] = useState(false);
   const [model, setModel] = useState<ModelStatus | null>(null);
   const [level, setLevel] = useState(0);
-  const [lines, setLines] = useState<{ text: string; at: string }[]>([]);
+  const [lines, setLines] = useState<{ text: string; at: string; online?: boolean }[]>([]);
   /** What is being said right now; the finished line replaces it. */
   const [partial, setPartial] = useState<string | null>(null);
   const [slot, setSlot] = useState(1);
@@ -36,6 +36,10 @@ export default function VoicePage() {
   useEffect(() => {
     const loadSlot = () =>
       run(async () => setSlot((await displayApi.slots()).find((s) => s.active)?.slot ?? 1));
+    const add = (text: string, online?: boolean) => {
+      const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      setLines((prev) => [...prev, { text, at, online }].slice(-100));
+    };
     loadSlot();
     run(async () => setModel(await voiceApi.modelStatus()));
     run(async () => setListening(await voiceApi.listeningStatus()));
@@ -45,9 +49,9 @@ export default function VoicePage() {
       onPartialTranscript((e) => setPartial(e.text)),
       onTranscript((e) => {
         setPartial(null);
-        const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-        setLines((prev) => [...prev, { text: e.text, at }].slice(-100));
+        add(e.text);
       }),
+      onOnlineTranscript((e) => add(e.text, true)),
     ];
     return () => subscriptions.forEach((s) => s.then((off) => off()));
   }, [run]);
@@ -110,7 +114,10 @@ export default function VoicePage() {
               {lines.map((l, i) => (
                 <li key={i}>
                   <time>{l.at}</time>
-                  {l.text}
+                  <span>
+                    {l.online && <span className="online">Online</span>}
+                    {l.text}
+                  </span>
                 </li>
               ))}
               {partial && (

@@ -31,7 +31,7 @@ export default function HeardList({
         <article key={s.id} className="heard">
           <h3>
             {s.label}
-            <span className="hint">{Math.round(s.confidence * 100)}% sure</span>
+            <span className="hint">{s.kind === "online" ? "Heard online" : `${Math.round(s.confidence * 100)}% sure`}</span>
           </h3>
           {s.preview && <p>{s.preview}</p>}
           <div className="row">

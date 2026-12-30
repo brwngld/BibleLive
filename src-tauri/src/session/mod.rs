@@ -48,6 +48,9 @@ pub struct ServiceState {
     /// utterance. Cleared when the next utterance begins, so a decision
     /// settles that mention without blacklisting the verse for the service.
     suppressed: Mutex<std::collections::HashSet<(String, String)>>,
+    /// The last few decisions and when they were made. Online listening
+    /// answers a few seconds late and must not ask about the same verse again.
+    decided: Mutex<VecDeque<((String, String), std::time::Instant)>>,
 }
 
 impl ServiceState {
@@ -58,6 +61,7 @@ impl ServiceState {
             next_id: Mutex::new(1),
             current: Mutex::new(None),
             suppressed: Mutex::new(std::collections::HashSet::new()),
+            decided: Mutex::default(),
         }
     }
 
@@ -107,9 +111,26 @@ impl ServiceState {
         let out = s.clone();
         drop(q);
         if status == "shown" || status == "ignored" {
-            self.suppressed.lock().insert(key);
+            self.suppressed.lock().insert(key.clone());
+            let mut decided = self.decided.lock();
+            decided.push_back((key, std::time::Instant::now()));
+            while decided.len() > 10 {
+                decided.pop_front();
+            }
         }
         Some(out)
+    }
+
+    /// Whether a verse is already on a card, or was decided on a moment ago.
+    pub fn already_offered(&self, item_id: &str, section_key: &str) -> bool {
+        const MOMENT: std::time::Duration = std::time::Duration::from_secs(30);
+        let same = |i: &str, k: &str| i == item_id && k == section_key;
+        self.decided.lock().iter().any(|((i, k), at)| same(i, k) && at.elapsed() < MOMENT)
+            || self
+                .suggestions
+                .lock()
+                .iter()
+                .any(|s| s.status == "pending" && same(&s.item_id, &s.section_key))
     }
 
     /// A new utterance begins: verses decided on during the previous one

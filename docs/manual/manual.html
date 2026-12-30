@@ -180,7 +180,7 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
 <p>Three sets come with the app: Welcome, Announcements and Sermon points. Open one and press <b>Edit slides…</b> to make it yours.</p>
 
 <h1 id="voice"><span>6</span>Listening for scripture</h1>
-<p>BibleLive can listen to the preacher and find the verse being read or quoted. It understands <b>English only</b> for now. To show Twi or Ewe as well, use a second Bible version: the display then shows both when an English verse is found.</p>
+<p>BibleLive can listen to the preacher and find the verse being read or quoted. By itself it understands <b>English only</b>. Twi can be added over the internet, as explained at the end of this chapter. To show Twi or Ewe as well, use a second Bible version: the display then shows both when an English verse is found.</p>
 <h2>Set up the microphone</h2>
 <ol>
   <li>Connect a microphone, or a cable from the sound mixer. A sound with only the preacher’s voice works best.</li>
@@ -206,6 +206,15 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
 <p>It can mishear, especially with music, echo or a poor microphone. Look at the verse before you show it.</p>
 <h2>If it is slow or makes mistakes</h2>
 <p>Under Settings, <b>Speech model</b>, <b>Tiny</b> is the fastest and <b>Base</b> is more accurate. Both are included. Small and Medium must be downloaded, and need a strong PC.</p>
+<h2>Listening for Twi (optional)</h2>
+<p>This is <b>off</b> until you turn it on. It uses Google’s Gemini, over the internet, to find verses named or read in Twi, or in Twi and English together. English listening continues on the PC as before, even if the internet stops.</p>
+<ol>
+  <li>Make a key at <b>aistudio.google.com/apikey</b> with a Google account.</li>
+  <li>In BibleLive, open <b>Settings</b>, then <b>Sound and speech</b>. Paste it under <b>Gemini key</b> and press <b>Check and save</b>.</li>
+  <li>Set <b>Listen for Twi (online)</b> to <b>On</b>.</li>
+</ol>
+<p>Verses found this way say <b>Heard online</b>. They come a few seconds after the words, and are only suggested, even in Automatic mode. Always look before you show one, because Twi speech is harder to recognise.</p>
+<p><b>Before you use it:</b> while BibleLive listens, what the microphone hears is sent to Google, so let the speakers know. With a free key, Google may use the sound to improve its products. With a paid key, Google charges for use. An hour of speech uses about 150 MB of data.</p>
 
 <h1 id="phones"><span>7</span>Phones</h1>
 <p>A phone or tablet needs no app, only its browser. It must be on the <b>same Wi-Fi</b> as the PC.</p>
@@ -282,7 +291,8 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
   <tr><td>A display says “Monitor missing”</td><td>Its projector is disconnected or switched off. BibleLive uses the main screen until it is back.</td></tr>
   <tr><td>Next changes the wrong screen</td><td>Next works on the active display. Choose the right one above the preview, or with <kbd>Ctrl+Alt+1</kbd> to <kbd>5</kbd>.</td></tr>
   <tr><td>The microphone hears nothing</td><td>Run the microphone test. Check that the right one is chosen, that it is not muted, and that Windows lets desktop apps use the microphone (Windows Settings, Privacy, Microphone).</td></tr>
-  <tr><td>Speech is written down, but no verse is found</td><td>Listening works in English only. Say the reference clearly, such as “John chapter three verse sixteen”, or try the Base model.</td></tr>
+  <tr><td>Speech is written down, but no verse is found</td><td>Listening works in English only, unless you turn on Twi in Settings. Say the reference clearly, such as “John chapter three verse sixteen”, or try the Base model.</td></tr>
+  <tr><td>“Twi listening has paused”</td><td>The message says why: no internet, a key that is not accepted, or Google’s limit is reached. English listening continues.</td></tr>
   <tr><td>Automatic only makes suggestions</td><td>Choose a display under <b>Shows on</b>. It must not be on Lock. BibleLive also only suggests when it is less sure.</td></tr>
   <tr><td>A phone cannot open the address</td><td>Check that it is on the same Wi-Fi as the PC and not using mobile data. Some guest networks keep devices apart, so try another one. If BibleLive shows a firewall warning, stop and start phone access and choose <b>Yes</b> when Windows asks.</td></tr>
   <tr><td>A phone says “Phone access is off”</td><td>Start phone access again on the PC. The page comes back by itself, and asks for the PIN.</td></tr>

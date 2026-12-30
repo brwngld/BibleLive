@@ -41,7 +41,7 @@ export function useSuggestions(run: Run) {
       run(async () => {
         if (slot !== null) {
           await (s.itemId.startsWith("bible-")
-            ? displayApi.setScripture(slot, s.itemId, [s.sectionKey])
+            ? displayApi.setScripture(slot, s.itemId, [s.showKey])
             : displayApi.setSection(slot, s.itemId, s.sectionKey));
         }
         await voiceApi.respond(s.id, slot !== null);
