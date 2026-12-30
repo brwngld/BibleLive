@@ -10,7 +10,7 @@ controllable display outputs, with the operator always in command.
 
 | Page | Capabilities |
 |---|---|
-| 📚 **Library** | The whole Bible in English (KJV, ASV and WEB), **Asante Twi, Akuapem Twi and Ewe** + 12 public-domain hymns built in. Read any chapter, or search everything at once (references, quotations, lyric lines). Import your own songs and documents (.txt / .md / .docx, and OpenLyrics / OpenSong .xml) with license tracking; copyrighted imports are automatically marked private. Make custom slides, revealed all at once or one line at a time. |
+| 📚 **Library** | The whole Bible in English (KJV, ASV and WEB), **Asante Twi, Akuapem Twi and Ewe** + 324 public-domain hymns, grouped by church, built in. Read any chapter, or search everything at once (references, quotations, lyric lines). Import your own songs and documents (.txt / .md / .docx, and OpenLyrics / OpenSong .xml) with license tracking; copyrighted imports are automatically marked private. Make custom slides, revealed all at once or one line at a time. |
 | 🖼 **Displays** | Five independent displays, each with its own fullscreen output window on any monitor. Scripture, lyrics, slides, pictures and video, with per-display fonts, colors, backgrounds and transitions (auto-fit — nothing overflows on any screen). **Same as display N** makes one display copy another while keeping its own monitor and look; **Speaker’s view of display N** gives the preacher the same text with what comes next and a clock. Two Bible versions side by side, automatic advance, Auto / Manual / Lock control, true previews, saved looks and saved layouts. |
 | 🎙 **Voice** | Fully offline speech-to-text via a vendored whisper.cpp build (no cloud, no data leaving the PC). Microphone/mixer/Bluetooth sources, speech-only vs mixed-church-audio modes, automatic gain control for quiet microphones, live input-level meter and a running transcript, with the scripture it hears beside it. The microphone test and diagnostics report are in Settings. |
 | 🎛 **Live Service** | The operator's control room: a large preview of the active display with Previous / Next / Blank, scripture heard, a service queue, announcements, phone access, named service sessions with a timer and an automatic log, and **Blank all displays**. |
@@ -203,6 +203,15 @@ cross-references are left out, and Ewe book numbers are shown first ("1 Yohanes"
 The original work by Biblica, Inc. is available for free at www.biblica.com and
 open.bible. The files were made from the USFM downloads on eBible.org with
 `scripts/usfm_to_json.py`.
+
+## Hymns
+
+The 324 hymns in `resources/hymns.json` are old enough to be in the public
+domain: everyone known to have written or translated the words had died by 1955.
+The texts come from the [Open Hymnal Project](http://openhymnal.org) and from
+Wikisource's copy of *The Army and Navy Hymnal* (1920), with spelling and
+printing slips corrected. The Methodist and Presbyterian groups follow the
+Methodist Hymn-Book of 1904 and the Church Hymnary of 1902.
 
 ## Fonts
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import DeleteButton from "../DeleteButton";
+import { hymnalsOf, isSong, orderOf, place, writerOf } from "./songs";
 import { ITEM_TYPE_LABELS, LICENSE_OPTIONS, type ContentItem, type ItemType } from "./types";
 
 /** A hymn, song, slide set, book or document, with its details and actions. */
@@ -7,16 +8,22 @@ export default function ItemView({
   item,
   onSave,
   onEditSlides,
+  onEditSong,
   onDelete,
 }: {
   item: ContentItem;
   onSave: (item: ContentItem) => void;
   onEditSlides: () => void;
+  onEditSong: () => void;
   onDelete: () => void;
 }) {
   const [draft, setDraft] = useState<ContentItem | null>(null);
   // A saved item comes back as a new object; if saving fails the form stays.
   useEffect(() => setDraft(null), [item]);
+  const sections = item.body.sections ?? [];
+  const order = orderOf(item);
+  const arranged = order.length !== sections.length || order.some((n, i) => n !== i);
+  const about = isSong(item) ? [writerOf(item), ...hymnalsOf(item).map(place)].filter(Boolean) : [];
   const license =
     item.license === "unknown"
       ? "unknown licence"
@@ -30,12 +37,17 @@ export default function ItemView({
           <span className="hint">
             {ITEM_TYPE_LABELS[item.itemType]}, {license}
             {item.visibility === "private" && ", private"}
+            {about.length > 0 && ` · ${about.join(" · ")}`}
           </span>
         </div>
         {!draft && (
           <>
             {item.itemType === "slide" && <button onClick={onEditSlides}>Edit slides…</button>}
-            <button onClick={() => setDraft(item)}>Edit details</button>
+            {isSong(item) ? (
+              <button onClick={onEditSong}>Edit song…</button>
+            ) : (
+              <button onClick={() => setDraft(item)}>Edit details</button>
+            )}
             <DeleteButton onDelete={onDelete} />
           </>
         )}
@@ -109,7 +121,12 @@ export default function ItemView({
           </form>
         )}
 
-        {(item.body.sections ?? []).map((s, i) => (
+        {arranged && (
+          <p className="hint song-sung">
+            Sung in this order: {order.map((n) => sections[n].label).join(", ")}
+          </p>
+        )}
+        {sections.map((s, i) => (
           <section key={i} className="verse-block">
             <h3>{s.label}</h3>
             {s.lines.map((line, j) => (

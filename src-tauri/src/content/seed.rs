@@ -4,7 +4,7 @@
 
 use super::model::{slugify, strip_braces, ContentItem, ItemType};
 use super::ContentError;
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 
 /// A Bible that comes with the app. Books are library items named
@@ -67,6 +67,10 @@ pub const BIBLE_TEXT_VERSION: i64 = 4;
 /// index holds plain letters (see `plain_letters`).
 pub const LOCAL_BIBLES_VERSION: i64 = 5;
 
+/// From this version the library has the hymns of the churches, in groups,
+/// instead of the first twelve.
+pub const HYMNS_VERSION: i64 = 6;
+
 /// Bump when bundled non-Bible seeds change; older databases re-seed the
 /// additions (additive, existing items refreshed by id).
 pub const SLIDES_VERSION: i64 = 3;
@@ -90,6 +94,8 @@ struct HymnSeed {
     #[serde(default)]
     metadata: serde_json::Value,
     sections: Vec<serde_json::Value>,
+    /// The singing order, where it is not the order of the sections.
+    order: Option<Vec<usize>>,
 }
 
 fn default_language() -> String {
@@ -271,15 +277,48 @@ pub fn seed_slides(tx: &Transaction) -> Result<(), ContentError> {
 }
 
 /// Seed the public-domain hymn collection.
+/// Add the hymns a library lacks. One that is there is replaced only if nobody
+/// has changed it. A library that already had the full set is left alone, so
+/// a hymn someone deleted stays deleted.
 pub fn seed_hymns(tx: &Transaction) -> Result<(), ContentError> {
+    const FIRST_HYMNS: usize = 12;
     #[derive(serde::Deserialize)]
     struct HymnFile {
         items: Vec<HymnSeed>,
     }
     let file: HymnFile = serde_json::from_str(HYMNS_JSON)?;
 
+    // Whether each bundled hymn is there, and if so whether it was changed.
+    let mut there = std::collections::HashMap::new();
+    for hymn in &file.items {
+        let id = format!("hymn-{}", slugify(&hymn.title));
+        let changed = tx
+            .query_row("SELECT updated_at <> created_at FROM content_items WHERE id = ?1", [&id], |r| r.get::<_, bool>(0))
+            .optional()?;
+        if let Some(changed) = changed {
+            there.insert(id, changed);
+        }
+    }
+    if there.len() > FIRST_HYMNS {
+        return Ok(());
+    }
+    let old: Vec<&str> = there.iter().filter(|(_, changed)| !**changed).map(|(id, _)| id.as_str()).collect();
+    if !old.is_empty() {
+        let old = serde_json::to_string(&old)?;
+        for (table, column) in [("search_index", "item_id"), ("search_fts", "item_id"), ("content_items", "id")] {
+            tx.execute(&format!("DELETE FROM {table} WHERE {column} IN (SELECT value FROM json_each(?1))"), [&old])?;
+        }
+    }
+
     for hymn in file.items {
         let id = format!("hymn-{}", slugify(&hymn.title));
+        if there.get(&id) == Some(&true) {
+            continue;
+        }
+        let mut body = json!({ "sections": hymn.sections });
+        if let Some(order) = hymn.order {
+            body["order"] = json!(order);
+        }
         let item = ContentItem {
             id,
             item_type: ItemType::Hymn,
@@ -288,7 +327,7 @@ pub fn seed_hymns(tx: &Transaction) -> Result<(), ContentError> {
             license: hymn.license,
             visibility: "public".to_string(),
             metadata: hymn.metadata,
-            body: json!({ "sections": hymn.sections }),
+            body,
         };
 
         tx.execute(

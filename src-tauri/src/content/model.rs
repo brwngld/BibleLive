@@ -185,6 +185,40 @@ impl ContentItem {
         }
     }
 
+    /// The parts of a song, hymn or slide set as Next walks them. A song may
+    /// say in which order it is sung: `order` lists positions in `sections`,
+    /// so a chorus is written once and sung after every verse. The first time
+    /// a part comes up it has its own key, later ones add "~2", "~3".
+    pub fn parts(&self) -> Vec<LabeledSection> {
+        let written = self.body.get("sections").and_then(Value::as_array);
+        let written: Vec<Option<LabeledSection>> = written
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(i, raw)| {
+                let s: Section = serde_json::from_value(raw.clone()).ok()?;
+                let label = if s.label.trim().is_empty() { format!("Section {}", i + 1) } else { s.label };
+                Some(LabeledSection { key: section_key(&label, i), label, lines: s.lines, verses: Vec::new() })
+            })
+            .collect();
+        let order = self.body.get("order").and_then(Value::as_array);
+        let mut times = vec![0; written.len()];
+        let sung: Vec<LabeledSection> = order
+            .into_iter()
+            .flatten()
+            .filter_map(|n| {
+                let i = usize::try_from(n.as_u64()?).ok()?;
+                let mut part = written.get(i)?.clone()?;
+                times[i] += 1;
+                if times[i] > 1 {
+                    part.key = format!("{}~{}", part.key, times[i]);
+                }
+                Some(part)
+            })
+            .collect();
+        if sung.is_empty() { written.into_iter().flatten().collect() } else { sung }
+    }
+
     /// Bible body: { translation, book, bookNumber, chapters: [[verses]] }
     fn index_bible(&self) -> Vec<IndexedSection> {
         let book = self
@@ -261,6 +295,31 @@ pub struct ContentSummary {
     pub license: String,
     pub visibility: String,
     pub created_at: String,
+    /// The hymn books it is in. A hymn can be in several, under other numbers.
+    pub hymnals: Vec<Hymnal>,
+}
+
+/// A place in a hymn book, kept in the item's metadata under `hymnals`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Hymnal {
+    pub book: String,
+    #[serde(default)]
+    pub number: String,
+}
+
+impl Hymnal {
+    /// Whether "427", "MHB 427" or "methodist 427" means this place.
+    pub fn is_at(&self, query: &str) -> bool {
+        let query = plain_letters(query).to_lowercase();
+        let mut words: Vec<&str> = query.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        if words.pop() != Some(plain_letters(&self.number).to_lowercase().trim()) {
+            return false;
+        }
+        let book = plain_letters(&self.book).to_lowercase();
+        let names: Vec<&str> = book.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let initials: String = names.iter().filter_map(|w| w.chars().next()).collect();
+        words.concat() == initials || words.iter().all(|w| names.iter().any(|n| n.starts_with(w)))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]

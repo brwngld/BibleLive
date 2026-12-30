@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { queueApi, serviceApi, type QueueEntry, type SessionMeta } from "./api";
 import * as lib from "../library/api";
+import { firstPart, groupByBook, hasNumber } from "../library/songs";
 import type { ContentSummary } from "../library/types";
 import { voiceApi } from "../voice/api";
 import HeardList from "../voice/HeardList";
@@ -119,22 +120,40 @@ export default function LivePage() {
 
   const addReference = () => {
     const text = reference.trim();
-    if (text) changeQueue(() => queueApi.addReference(text).then(() => setReference("")));
+    // "MHB 427", or a whole title.
+    const song = library.find((i) => hasNumber(i, text) || i.title.toLowerCase() === text.toLowerCase());
+    if (song) {
+      addItem(song.id);
+      setReference("");
+    } else if (text) changeQueue(() => queueApi.addReference(text).then(() => setReference("")));
   };
 
   const addItem = (id: string) =>
     changeQueue(async () => {
       const full = await lib.getContent(id);
-      const label = (full.body.sections?.[0]?.label || "Section 1").trim();
-      const slug = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
       await queueApi.addItem({
         itemId: id,
-        key: slug ? `${slug}-1` : "section-1",
-        label,
+        ...firstPart(full),
         title: full.title,
         kind: full.itemType === "slide" ? "slide" : "lyrics",
       });
     });
+
+  const others = (name: string, type: string) => ({
+    name,
+    items: library
+      .filter((i) => i.itemType === type && !i.hymnals.length)
+      .map((i) => ({ id: i.id, label: i.title })),
+  });
+  const groups = [
+    others("Slides", "slide"),
+    others("Songs", "song"),
+    others("Hymns", "hymn"),
+    ...groupByBook(library).map((b) => ({
+      name: b.book,
+      items: b.songs.map((s) => ({ id: s.item.id, label: `${s.number} ${s.item.title}`.trim() })),
+    })),
+  ].filter((g) => g.items.length);
 
   return (
     <div className="page live">
@@ -318,8 +337,8 @@ export default function LivePage() {
                   }}
                 >
                   <input
-                    aria-label="Scripture reference"
-                    placeholder="John 3:16-18"
+                    aria-label="Scripture reference or hymn number"
+                    placeholder="John 3:16-18, or a hymn number"
                     value={reference}
                     onChange={(e) => setReference(e.currentTarget.value)}
                   />
@@ -334,10 +353,14 @@ export default function LivePage() {
                   onChange={(e) => addItem(e.currentTarget.value)}
                 >
                   <option value="">Add a song or slide…</option>
-                  {library.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {i.title}
-                    </option>
+                  {groups.map((g) => (
+                    <optgroup key={g.name} label={g.name}>
+                      {g.items.map((i) => (
+                        <option key={i.id} value={i.id}>
+                          {i.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
                 <ol className="queue">

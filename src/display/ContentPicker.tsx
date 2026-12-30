@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { displayApi } from "./api";
 import * as lib from "../library/api";
 import Snippet from "../library/Snippet";
+import { matches, orderOf, place } from "../library/songs";
 import type { ContentItem, ContentSummary, SearchHit } from "../library/types";
 
 export type PickerKind = "scripture" | "lyrics" | "slide";
@@ -104,7 +105,6 @@ export default function ContentPicker({
       const results = await lib.searchContent(query);
       const types = kind === "slide" ? ["slide"] : ["hymn", "song"];
       setHits(results.filter((h) => types.includes(h.itemType)));
-      setItems(items.filter((i) => i.title.toLowerCase().includes(query.toLowerCase())));
     }
   }
 
@@ -114,9 +114,10 @@ export default function ContentPicker({
     const sections =
       full.itemType === "bible"
         ? null // scripture picker selects verses from search hits
-        : (full.body.sections ?? []).map((s, i) => {
-            const label = s.label || `Section ${i + 1}`;
-            return { key: `${slugify(label)}-${i + 1}`, label };
+        : // In the order they come up, each part once.
+          [...new Set([...orderOf(full), ...(full.body.sections ?? []).keys()])].map((i) => {
+            const label = full.body.sections![i].label || `Section ${i + 1}`;
+            return { key: `${slugify(label) || "section"}-${i + 1}`, label };
           });
     setDetail(sections ?? []);
   }
@@ -125,6 +126,8 @@ export default function ContentPicker({
     try {
       if (kind === "scripture" && hit) {
         await displayApi.setScripture(slot, hit.itemId, [hit.sectionKey]);
+      } else if (hit) {
+        await displayApi.setSection(slot, hit.itemId, hit.sectionKey);
       } else if (selected && sectionKey) {
         await displayApi.setSection(slot, selected.id, sectionKey);
       }
@@ -141,6 +144,8 @@ export default function ContentPicker({
       .filter(Boolean)
       .join("-");
   }
+
+  const titled = items.filter((i) => matches(i, query));
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -266,14 +271,18 @@ export default function ContentPicker({
               <input
                 autoFocus
                 value={query}
-                onChange={(e) => setQuery(e.currentTarget.value)}
+                onChange={(e) => {
+                  setQuery(e.currentTarget.value);
+                  setSelected(null);
+                  if (kind !== "scripture") setHits([]);
+                }}
                 onKeyDown={(e) => e.key === "Enter" && runSearch()}
                 placeholder={
                   kind === "scripture"
                     ? "Reference or words… e.g. John 3:16 / for God so loved"
                     : kind === "slide"
                       ? "Search slides…"
-                      : "Search hymns & songs…"
+                      : "Title, hymn number or words"
                 }
               />
               <button onClick={runSearch}>Search</button>
@@ -289,11 +298,22 @@ export default function ContentPicker({
                 ))}
               {kind !== "scripture" &&
                 !selected &&
-                items.map((i) => (
+                titled.map((i) => (
                   <button key={i.id} className="list-row" onClick={() => selectItem(i)}>
-                    <b>{i.title}</b> <span className="muted">{i.itemType}</span>
+                    <b>{i.title}</b>{" "}
+                    <span className="muted">{i.hymnals.map(place).join(", ") || i.itemType}</span>
                   </button>
                 ))}
+              {kind !== "scripture" &&
+                !selected &&
+                hits
+                  .filter((h) => !titled.some((i) => i.id === h.itemId))
+                  .map((h) => (
+                    <button key={h.itemId + h.sectionKey} className="list-row" onClick={() => choose(h)}>
+                      <b>{h.itemTitle}</b> <span className="muted">{h.sectionLabel}</span>
+                      <Snippet text={h.snippet} />
+                    </button>
+                  ))}
               {kind !== "scripture" &&
                 selected &&
                 detail.map((d) => (

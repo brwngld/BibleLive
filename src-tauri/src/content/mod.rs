@@ -10,7 +10,7 @@ pub mod import;
 pub mod model;
 pub mod seed;
 
-use model::{ContentItem, ContentSummary, ItemType, LabeledSection, SearchHit};
+use model::{ContentItem, ContentSummary, Hymnal, ItemType, LabeledSection, SearchHit};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -162,11 +162,15 @@ impl ContentStore {
             let tx = conn.transaction()?;
             bring_up_to_date(&tx)?;
             tx.commit()?;
+        } else if version > 0 && version < seed::HYMNS_VERSION {
+            let tx = conn.transaction()?;
+            seed::seed_hymns(&tx)?;
+            tx.commit()?;
         }
 
         conn.execute_batch(&format!(
             "PRAGMA user_version = {};",
-            seed::SLIDES_VERSION.max(seed::BIBLE_TEXT_VERSION).max(seed::LOCAL_BIBLES_VERSION)
+            seed::HYMNS_VERSION
         ))?;
         let store = Self {
             conn: Arc::new(parking_lot::Mutex::new(conn)),
@@ -394,7 +398,8 @@ impl ContentStore {
     ) -> Result<Vec<ContentSummary>, ContentError> {
         let conn = self.conn.lock();
         let mut sql = String::from(
-            "SELECT id, item_type, title, language, license, visibility, created_at
+            "SELECT id, item_type, title, language, license, visibility, created_at,
+                    json_extract(metadata, '$.hymnals')
              FROM content_items WHERE 1=1",
         );
         let mut args: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
@@ -446,6 +451,10 @@ impl ContentStore {
                 license: r.get(4)?,
                 visibility: r.get(5)?,
                 created_at: r.get(6)?,
+                hymnals: r
+                    .get::<_, Option<String>>(7)?
+                    .and_then(|h| serde_json::from_str(&h).ok())
+                    .unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -461,6 +470,48 @@ impl ContentStore {
             return Ok(Vec::new());
         }
         self.search_where(&fts_query, "", limit)
+    }
+
+    /// Hymns by their place in a hymn book: "MHB 427", "methodist 427" or
+    /// just "427".
+    pub fn find_hymn_number(&self, query: &str) -> Result<Vec<SearchHit>, ContentError> {
+        if !query.trim().ends_with(|c: char| c.is_ascii_alphanumeric())
+            || !query.contains(|c: char| c.is_ascii_digit())
+        {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<(String, Hymnal)> = {
+            let conn = self.conn.lock();
+            let mut stmt = conn.prepare(
+                "SELECT id, json_extract(metadata, '$.hymnals') FROM content_items
+                 WHERE item_type IN ('hymn', 'song') AND json_extract(metadata, '$.hymnals') IS NOT NULL
+                 ORDER BY title COLLATE NOCASE",
+            )?;
+            let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter_map(|(id, h)| {
+                    let places: Vec<Hymnal> = serde_json::from_str(&h).ok()?;
+                    places.into_iter().find(|p| p.is_at(query)).map(|p| (id, p))
+                })
+                .take(20)
+                .collect()
+        };
+        let mut out = Vec::new();
+        for (id, place) in ids {
+            let Some(item) = self.get_item(&id)? else { continue };
+            let Some(first) = item.parts().into_iter().next() else { continue };
+            out.push(SearchHit {
+                item_id: id,
+                section_key: first.key,
+                section_label: item.title,
+                snippet: first.lines.first().cloned().unwrap_or_default(),
+                rank: 0.0,
+                item_type: item.item_type,
+                item_title: format!("{} {}", place.book, place.number),
+            });
+        }
+        Ok(out)
     }
 
     /// FTS search with a raw (already-quoted) FTS5 query, e.g. exact phrases
@@ -646,32 +697,23 @@ impl ContentStore {
         let Some(item) = self.get_item(item_id)? else {
             return Ok(None);
         };
-        let Some(sections) = item.body.get("sections").and_then(serde_json::Value::as_array) else {
-            return Ok(None);
-        };
-        let mut out: Vec<LabeledSection> = Vec::new();
-        let mut hit_index: Option<usize> = None;
-        for (i, raw) in sections.iter().enumerate() {
-            let Ok(s) = serde_json::from_value::<model::Section>(raw.clone()) else {
-                continue;
-            };
-            let label = if s.label.trim().is_empty() {
-                format!("Section {}", i + 1)
-            } else {
-                s.label.clone()
-            };
-            let k = model::section_key(&label, i);
-            if k == key {
-                hit_index = Some(out.len());
-            }
-            out.push(LabeledSection {
-                key: k,
-                label,
-                lines: s.lines,
-                verses: Vec::new(),
-            });
+        let parts = item.parts();
+        // A part that is sung, else any written part: then the song is walked
+        // as it is written.
+        if let Some(i) = parts.iter().position(|p| p.key == key) {
+            return Ok(Some((i, parts)));
         }
-        Ok(hit_index.map(|idx| (idx, out)))
+        let mut plain = item;
+        if let Some(body) = plain.body.as_object_mut() {
+            body.remove("order");
+        }
+        let written = plain.parts();
+        Ok(match written.iter().position(|p| p.key == key) {
+            Some(i) => Some((i, written)),
+            // The song was edited since it was queued: start at the beginning.
+            None if !parts.is_empty() => Some((0, parts)),
+            None => None,
+        })
     }
 
     /// Fetch ALL verses of the chapter that `key` belongs to ("john.3.16" →
@@ -932,6 +974,7 @@ fn bring_up_to_date(tx: &rusqlite::Transaction) -> Result<(), ContentError> {
     for (item_id, key, label, text) in &own {
         insert_fts_row(tx, item_id, key, label, text)?;
     }
+    seed::seed_hymns(tx)?;
     seed::seed_bibles(tx)
 }
 
@@ -1038,8 +1081,8 @@ mod tests {
     fn seeds_and_searches_bundled_library() {
         let store = test_store("seed");
         let stats = store.stats().unwrap();
-        // 66 books in 6 Bibles + 12 hymns + 3 starter slide sets.
-        assert_eq!(stats["total"], serde_json::json!(411));
+        // 66 books in 6 Bibles + 324 hymns + 3 starter slide sets.
+        assert_eq!(stats["total"], serde_json::json!(723));
 
         // Exact quotation should find John 3:16 in BOTH translations.
         let hits = store.search("For God so loved the world", 10).unwrap();
@@ -1123,11 +1166,11 @@ mod tests {
             conn.execute_batch("PRAGMA user_version = 4;").unwrap();
         }
         let old_backup = store.export_all().unwrap();
-        assert_eq!(store.stats().unwrap()["total"], serde_json::json!(214));
+        assert_eq!(store.stats().unwrap()["total"], serde_json::json!(526));
         drop(store);
 
         let check = |store: &ContentStore| {
-            assert_eq!(store.stats().unwrap()["total"], serde_json::json!(412));
+            assert_eq!(store.stats().unwrap()["total"], serde_json::json!(724));
             for q in ["ayɛ onyankopɔn", "aye onyankopon"] {
                 let hits = store.search_kind(q, false, false, 5).unwrap();
                 assert_eq!(hits.len(), 1, "{q}");
@@ -1282,6 +1325,89 @@ mod tests {
         assert_eq!(idx, 1);
     }
 
+    /// The hymns arrive in a library that had the first twelve. What someone
+    /// changed stays, and a hymn deleted later does not come back.
+    #[test]
+    fn older_libraries_get_the_new_hymns() {
+        let path = std::env::temp_dir().join(format!("biblelive-hymns-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        let count = |s: &ContentStore| s.list_items(Some(&model::ItemType::Hymn), None, None, "title-asc", 1000, 0).unwrap().len();
+        {
+            let store = ContentStore::open_at(path.clone()).unwrap();
+            let mut item = store.get_item("hymn-amazing-grace").unwrap().unwrap();
+            item.title = "Our Amazing Grace".into();
+            store.update_item(&item).unwrap();
+            let conn = store.conn.lock();
+            conn.execute_batch(
+                "UPDATE content_items SET updated_at = datetime('now', '+1 day') WHERE id = 'hymn-amazing-grace';
+                 UPDATE content_items SET body = '{\"sections\":[]}' WHERE id = 'hymn-blessed-assurance';
+                 DELETE FROM content_items WHERE item_type = 'hymn'
+                    AND id NOT IN ('hymn-amazing-grace', 'hymn-blessed-assurance');
+                 DELETE FROM search_fts WHERE item_id LIKE 'hymn-%';
+                 PRAGMA user_version = 5;",
+            )
+            .unwrap();
+        }
+        let store = ContentStore::open_at(path.clone()).unwrap();
+        assert_eq!(count(&store), 324);
+        assert_eq!(store.get_item("hymn-amazing-grace").unwrap().unwrap().title, "Our Amazing Grace");
+        assert_eq!(store.get_song_sections("hymn-blessed-assurance", "verse-1-1").unwrap().unwrap().1.len(), 6);
+        assert!(!store.search("solid rock i stand", 5).unwrap().is_empty());
+
+        store.delete_item("hymn-and-can-it-be").unwrap();
+        store.conn.lock().execute_batch("PRAGMA user_version = 5;").unwrap();
+        drop(store);
+        let store = ContentStore::open_at(path.clone()).unwrap();
+        assert_eq!(count(&store), 323);
+        drop(store);
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    /// A chorus is written once and sung after each verse; a hymn is found by
+    /// its number; an edited song that was queued still opens.
+    #[test]
+    fn singing_order_and_hymn_numbers() {
+        let store = test_store("singing");
+        let mut item = import::import_text(
+            "hymn-test-order".into(),
+            "Test Hymn".into(),
+            model::ItemType::Hymn,
+            "1\nfirst verse\n\nChorus:\nsing it again\n\n2\nsecond verse",
+            "en",
+            "public-domain",
+        )
+        .unwrap();
+        item.metadata["hymnals"] = serde_json::json!([
+            { "book": "Methodist Hymn Book", "number": "9427" },
+            { "book": "Presbyterian Hymn Book", "number": "9012" }
+        ]);
+        store.insert_item(&item).unwrap();
+
+        let walk = |key: &str| {
+            let (i, parts) = store.get_song_sections("hymn-test-order", key).unwrap().unwrap();
+            (i, parts.iter().map(|p| p.label.clone()).collect::<Vec<_>>())
+        };
+        let sung = ["Verse 1", "Chorus", "Verse 2", "Chorus"].map(String::from).to_vec();
+        assert_eq!(walk("chorus-2"), (1, sung.clone()));
+        assert_eq!(walk("chorus-2~2"), (3, sung.clone()));
+        assert_eq!(walk("old-name-7"), (0, sung));
+
+        for q in ["9427", "MHB 9427", "mhb9427x 9427", "methodist 9427", "phb 9012"] {
+            let n = store.find_hymn_number(q).unwrap().len();
+            assert_eq!(n, usize::from(!q.contains('x')), "{q}");
+        }
+        for q in ["phb 9427", "john 9427", "942", "methodist", ""] {
+            assert!(store.find_hymn_number(q).unwrap().is_empty(), "{q}");
+        }
+        let listed = store.list_items(None, Some("Test Hymn"), None, "title-asc", 5, 0).unwrap();
+        assert_eq!(listed[0].hymnals[1].number, "9012");
+
+        // Left out of the order: walked as written.
+        item.body["order"] = serde_json::json!([0, 2]);
+        store.update_item(&item).unwrap();
+        assert_eq!(walk("chorus-2"), (1, ["Verse 1", "Chorus", "Verse 2"].map(String::from).to_vec()));
+    }
+
     #[test]
     fn docx_import() {
         // Build a minimal .docx (zip containing word/document.xml) in temp.
@@ -1415,7 +1541,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(item.title, "Amazing Grace", "file title wins");
-        assert_eq!(item.metadata["authors"][0], "John Newton");
+        assert_eq!(item.metadata["author"], "John Newton");
         let secs = item.body["sections"].as_array().unwrap();
         assert_eq!(secs.len(), 2);
         assert_eq!(secs[0]["label"], "Verse 1");

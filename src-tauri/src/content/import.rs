@@ -29,8 +29,12 @@ pub fn import_text(
     language: &str,
     license: &str,
 ) -> Result<ContentItem, ContentError> {
-    let sections = sections_from_text(text);
-    if sections.is_empty() {
+    let body = if matches!(item_type, ItemType::Song | ItemType::Hymn) {
+        song_body(song_from_text(text))
+    } else {
+        serde_json::json!({ "sections": sections_from_text(text) })
+    };
+    if body["sections"].as_array().is_none_or(Vec::is_empty) {
         return Err(ContentError::Other("no content found in text".into()));
     }
     Ok(ContentItem {
@@ -41,7 +45,7 @@ pub fn import_text(
         license: license.to_string(),
         visibility: visibility_for_license(license).to_string(),
         metadata: serde_json::json!({ "source": "text-import" }),
-        body: serde_json::json!({ "sections": sections }),
+        body,
     })
 }
 
@@ -65,7 +69,12 @@ pub fn import_file(
             import_text(id, title, item_type, &text, language, license)
         }
         "docx" => {
-            let text = extract_docx_text(path)?;
+            let mut text = extract_docx_text(path)?;
+            // Songs are usually typed one line per paragraph, with an empty
+            // paragraph between the verses.
+            if matches!(item_type, ItemType::Song | ItemType::Hymn) && text.contains("\n\n\n\n") {
+                text = text.replace("\n\n", "\n");
+            }
             import_text(id, title, item_type, &text, language, license)
         }
         "xml" => {
@@ -157,6 +166,8 @@ pub fn import_openlyrics(
     let mut author = String::new();
     let mut in_title = false;
     let mut in_author = false;
+    let mut in_order = false;
+    let mut order = String::new();
     let mut sections: Vec<Section> = Vec::new();
     let mut verse_name: Option<String> = None;
     let mut lines_buf: Vec<String> = Vec::new();
@@ -167,6 +178,7 @@ pub fn import_openlyrics(
             Ok(Event::Start(e)) => match e.name().as_ref() {
                 b"title" => in_title = true,
                 b"author" => in_author = true,
+                b"verseOrder" => in_order = true,
                 b"verse" => {
                     if let Some(n) = verse_name.take() {
                         if !lines_buf.is_empty() {
@@ -198,6 +210,8 @@ pub fn import_openlyrics(
                     file_title = text.trim().to_string();
                 } else if in_author {
                     author = text.trim().to_string();
+                } else if in_order {
+                    order = text.trim().to_string();
                 } else if verse_name.is_some() {
                     if !current_line.is_empty() {
                         current_line.push(' ');
@@ -208,6 +222,7 @@ pub fn import_openlyrics(
             Ok(Event::End(e)) => match e.name().as_ref() {
                 b"title" => in_title = false,
                 b"author" => in_author = false,
+                b"verseOrder" => in_order = false,
                 b"lines" => {
                     let t = current_line.trim().to_string();
                     if !t.is_empty() {
@@ -240,9 +255,10 @@ pub fn import_openlyrics(
     if sections.is_empty() {
         return Err(ContentError::Other("no verses found in the OpenLyrics file".into()));
     }
+    let order = order_from_tags(&order, &sections);
     let mut meta = serde_json::json!({ "source": "openlyrics" });
     if !author.is_empty() {
-        meta["authors"] = serde_json::json!([author]);
+        meta["author"] = serde_json::json!(author);
     }
     Ok(ContentItem {
         id,
@@ -252,7 +268,7 @@ pub fn import_openlyrics(
         license: license.to_string(),
         visibility: visibility_for_license(license).to_string(),
         metadata: meta,
-        body: serde_json::json!({ "sections": sections }),
+        body: song_body((sections, order)),
     })
 }
 
@@ -269,6 +285,7 @@ pub fn import_opsong(
     let file_title = xml_text_between(xml, "<title>", "</title>");
     let author = xml_text_between(xml, "<author>", "</author>");
     let lyrics = xml_text_between(xml, "<lyrics>", "</lyrics>");
+    let order = xml_text_between(xml, "<presentation>", "</presentation>");
     if lyrics.is_empty() {
         return Err(ContentError::Other("no <lyrics> block in the OpenSong file".into()));
     }
@@ -279,8 +296,8 @@ pub fn import_opsong(
 
     for raw in lyrics.lines() {
         let t = raw.trim();
-        if t.is_empty() || t == "." {
-            continue; // OpenSong spacer
+        if t.is_empty() || t.starts_with(['.', ';']) {
+            continue; // chords and comments
         }
         if t.starts_with('[') && t.ends_with(']') && t.len() > 2 {
             if !current_lines.is_empty() {
@@ -321,9 +338,10 @@ pub fn import_opsong(
         return Err(ContentError::Other("no lyric lines in the OpenSong file".into()));
     }
 
+    let order = order_from_tags(&order, &sections);
     let mut meta = serde_json::json!({ "source": "opsong" });
     if !author.is_empty() {
-        meta["authors"] = serde_json::json!([author]);
+        meta["author"] = serde_json::json!(author);
     }
     Ok(ContentItem {
         id,
@@ -333,7 +351,7 @@ pub fn import_opsong(
         license: license.to_string(),
         visibility: visibility_for_license(license).to_string(),
         metadata: meta,
-        body: serde_json::json!({ "sections": sections }),
+        body: song_body((sections, order)),
     })
 }
 
@@ -345,9 +363,126 @@ fn xml_text_between(xml: &str, open: &str, close: &str) -> String {
         None => return String::new(),
     };
     match xml[start..].find(close) {
-        Some(end) => xml[start..start + end].trim().to_string(),
+        Some(end) => {
+            let raw = xml[start..start + end].trim();
+            quick_xml::escape::unescape(raw).map_or_else(|_| raw.to_string(), |t| t.into_owned())
+        }
         None => String::new(),
     }
+}
+
+/// The parts of a song, each written once, and the order they are sung in as
+/// positions in that list (see `ContentItem::parts`).
+pub type SongText = (Vec<Section>, Vec<usize>);
+
+/// The order is only written down when it is not simply top to bottom.
+pub fn song_body((sections, order): SongText) -> serde_json::Value {
+    let plain = order.iter().copied().eq(0..sections.len());
+    let mut body = serde_json::json!({ "sections": sections });
+    if !order.is_empty() && !plain {
+        body["order"] = serde_json::json!(order);
+    }
+    body
+}
+
+fn is_chorus(label: &str) -> bool {
+    let l = label.to_lowercase();
+    l.starts_with("chorus") || l.starts_with("refrain")
+}
+
+/// A chorus that is written once, among several verses, is sung after each of
+/// them, as hymn books mean it.
+fn usual_order(sections: &[Section]) -> Vec<usize> {
+    let all: Vec<usize> = (0..sections.len()).collect();
+    let verses = |s: &Section| s.label.to_lowercase().starts_with("verse");
+    let mut choruses = all.iter().copied().filter(|&i| is_chorus(&sections[i].label));
+    let (Some(chorus), None) = (choruses.next(), choruses.next()) else { return all };
+    if !sections.iter().enumerate().all(|(i, s)| i == chorus || verses(s)) {
+        return all;
+    }
+    let mut out = Vec::new();
+    if chorus == 0 {
+        out.push(chorus);
+    }
+    for i in all.into_iter().filter(|&i| i != chorus) {
+        out.extend([i, chorus]);
+    }
+    out
+}
+
+/// The order a song file gives, such as "v1 c v2 c".
+fn order_from_tags(tags: &str, sections: &[Section]) -> Vec<usize> {
+    let order: Vec<usize> = tags
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|t| !t.is_empty())
+        .filter_map(|t| {
+            let label = prettify_tag(t);
+            sections.iter().position(|s| s.label.eq_ignore_ascii_case(&label))
+        })
+        .collect();
+    if order.is_empty() { usual_order(sections) } else { order }
+}
+
+/// Read a song as people type it: a blank line starts a new part, "Chorus:",
+/// "[Verse 2]" or a line with only a number names it. A chorus typed out
+/// again, or only named again, is the same part sung again.
+pub fn song_from_text(text: &str) -> SongText {
+    // (name, lines); a name without lines points back to an earlier part.
+    let mut typed: Vec<(Option<String>, Vec<String>)> = Vec::new();
+    let mut open = false;
+    for line in text.lines().map(str::trim) {
+        let number = line.trim_end_matches(['.', ')']);
+        let is_number = !number.is_empty() && number.len() <= 2 && number.bytes().all(|b| b.is_ascii_digit());
+        if line.is_empty() {
+            open = false;
+        } else if let Some(name) = parse_section_header(line).or(is_number.then(|| format!("Verse {number}"))) {
+            typed.push((Some(name), Vec::new()));
+            open = true;
+        } else {
+            // A blank line between a new name and its words changes nothing.
+            let waiting = typed.last().is_some_and(|(name, lines)| {
+                lines.is_empty() && name.as_ref().is_some_and(|n| {
+                    !typed[..typed.len() - 1].iter().any(|(o, _)| o.as_ref().is_some_and(|o| o.eq_ignore_ascii_case(n)))
+                })
+            });
+            if !open && !waiting {
+                typed.push((None, Vec::new()));
+            }
+            open = true;
+            if let Some((_, lines)) = typed.last_mut() {
+                lines.push(line.to_string());
+            }
+        }
+    }
+
+    let mut sections: Vec<Section> = Vec::new();
+    let mut order = Vec::new();
+    let mut again = false;
+    let mut verse = 0;
+    for (name, lines) in typed {
+        let same_name = |s: &Section| name.as_ref().is_some_and(|n| s.label.eq_ignore_ascii_case(n));
+        let known = if lines.is_empty() {
+            sections.iter().position(same_name)
+        } else {
+            sections.iter().position(|s| s.lines == lines && (name.is_none() || same_name(s)))
+        };
+        if let Some(i) = known {
+            order.push(i);
+            again = true;
+            continue;
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let label = name.unwrap_or_else(|| format!("Verse {}", verse + 1));
+        if label.to_lowercase().starts_with("verse") {
+            verse += 1;
+        }
+        order.push(sections.len());
+        sections.push(Section { label, lines });
+    }
+    let order = if again { order } else { usual_order(&sections) };
+    (sections, order)
 }
 
 /// Split raw text into labeled sections on blank lines.
@@ -458,6 +593,9 @@ pub fn extract_docx_text(path: &Path) -> Result<String, ContentError> {
                 "t" => in_t = true,
                 _ => {}
             },
+            Ok(quick_xml::events::Event::Empty(e)) if local_name(e.name().as_ref()) == "br" => {
+                current.push('\n');
+            }
             Ok(quick_xml::events::Event::Text(e)) => {
                 if in_t {
                     if let Ok(decoded) = e.unescape() {
@@ -488,3 +626,48 @@ fn local_name(name: &[u8]) -> String {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(text: &str) -> (Vec<String>, Vec<usize>) {
+        let (sections, order) = song_from_text(text);
+        (sections.into_iter().map(|s| format!("{}: {}", s.label, s.lines.join("/"))).collect(), order)
+    }
+
+    #[test]
+    fn songs_as_people_type_them() {
+        // Numbers over the verses, the chorus once: sung after every verse.
+        let (parts, order) = read("1\na\nb\n\nRefrain\nc\n\n2.\nd\n\n3\ne");
+        assert_eq!(parts, ["Verse 1: a/b", "Refrain: c", "Verse 2: d", "Verse 3: e"]);
+        assert_eq!(order, [0, 1, 2, 1, 3, 1]);
+        // Typed out again, or only named again.
+        let again = read("[Verse 1]\na\n\n[Chorus]\nc\n\n[Verse 2]\nb\n\n[Chorus]\nc\n\n[Chorus]\n\n[Bridge]\nd");
+        assert_eq!(again.0.len(), 4);
+        assert_eq!(again.1, [0, 1, 2, 1, 1, 3]);
+        // No names at all, and a blank line after a name.
+        assert_eq!(read("a\nb\n\nc"), (vec!["Verse 1: a/b".into(), "Verse 2: c".into()], vec![0, 1]));
+        assert_eq!(read("Chorus\n\na").0, ["Chorus: a"]);
+        // With a bridge nobody knows the order: leave it as typed.
+        assert_eq!(read("[Verse 1]\na\n\n[Chorus]\nb\n\n[Verse 2]\nc\n\n[Bridge]\nd").1, [0, 1, 2, 3]);
+        assert!(read("  \n\n").0.is_empty());
+    }
+
+    #[test]
+    fn song_files_keep_their_order() {
+        let xml = "<?xml version=\"1.0\"?><song><title>Praise &amp; Joy</title><author>A</author>\
+            <presentation>V1 C V2 C C</presentation><lyrics>[V1]\n.G   D\n one\n[C]\n two\n[V2]\n three</lyrics></song>";
+        let item = import_song_xml("x".into(), "t".into(), ItemType::Song, xml, "en", "unknown").unwrap();
+        assert_eq!(item.title, "Praise & Joy");
+        assert_eq!(item.body["sections"][0]["lines"], serde_json::json!(["one"]), "no chords");
+        let sung: Vec<_> = item.parts().into_iter().map(|p| p.label).collect();
+        assert_eq!(sung, ["Verse 1", "Chorus", "Verse 2", "Chorus", "Chorus"]);
+
+        let xml = "<song xmlns=\"http://openlyrics.info/namespace/2009/song\"/>";
+        assert!(import_song_xml("x".into(), "t".into(), ItemType::Song, xml, "en", "unknown").is_err());
+        let xml = "<lyrics><properties><verseOrder>c v1 c</verseOrder></properties><verse name=\"v1\"><lines>a</lines></verse>\
+            <verse name=\"c\"><lines>b</lines></verse></lyrics>";
+        let item = import_song_xml("x".into(), "t".into(), ItemType::Song, xml, "en", "unknown").unwrap();
+        assert_eq!(item.body["order"], serde_json::json!([1, 0, 1]));
+    }
+}

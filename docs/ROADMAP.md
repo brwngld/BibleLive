@@ -14,7 +14,7 @@ are designed-in (schemas, command bus) but shipped later.
 - [x] Full ContentItem CRUD via Tauri commands
 - [x] FTS5 index maintenance (insert / update / delete, schema-version migration)
 - [x] KJV seeding from bundled JSON (resources/kjv.json — 66 books, 31,100+ verses)
-- [x] Public-domain hymn seed collection (resources/hymns.json — 12 hymns)
+- [x] Public-domain hymn seed collection (resources/hymns.json — 324 hymns)
 - [x] Importers: plain text, .docx (zip + quick-xml paragraph extraction,
       with license prompt + copyright warning; copyrighted/unknown → private)
 - [x] Library UI: browse, type filter, unified search, import dialog,

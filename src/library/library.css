@@ -46,3 +46,22 @@
 .slide-edit legend { padding: 6px 0; font-size: 0.93rem; }
 .page .slide-edit .quiet { position: absolute; right: 0; top: -36px; }
 .library .modal textarea { resize: vertical; }
+
+/* ---- Song editor ---- */
+.library .modal.song-editor { width: 720px; padding-bottom: 0; }
+.page .song-editor h3 { margin-top: 10px; font-size: 0.93rem; font-weight: 600; }
+.page .song-editor h3 + .hint { margin-top: -10px; }
+.song-title { display: grid; grid-template-columns: minmax(0, 1fr) 130px; gap: 10px; }
+.song-part { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.page .song-part .row { align-items: center; gap: 4px; }
+.page .song-part .row > input { flex: 0 1 200px; margin-right: auto; }
+.page .song-order { display: flex; flex-wrap: wrap; gap: 6px; }
+.song-order button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--amber); }
+.song-add { display: flex; flex-wrap: wrap; gap: 6px; }
+.page .song-add button { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.page .song-place { align-items: center; }
+.page .song-place > input + input { flex: 0 0 110px; }
+/* Save stays in reach however long the song is. */
+.page .song-save { position: sticky; bottom: 0; margin: 0 -24px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--surface); }
+.page .item-text .song-sung { margin-bottom: 22px; }
+.hymn-number { display: inline-block; min-width: 2.6em; color: var(--soft); font-variant-numeric: tabular-nums; }

@@ -28,6 +28,13 @@ export interface ContentSummary {
   license: string;
   visibility: string;
   createdAt: string;
+  hymnals: Hymnal[];
+}
+
+/** A place in a hymn book. A hymn can be in several. */
+export interface Hymnal {
+  book: string;
+  number: string;
 }
 
 /** The Bibles that come with the app. Books are items `bible-{code}-{book}`,

@@ -155,19 +155,25 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
         return Ok(out);
     }
 
+    // A number in a hymn book.
+    for h in store.find_hymn_number(query)?.into_iter().take(MAX_SONGS) {
+        let label = format!("{}, {}", h.section_label, h.item_title);
+        out.push(from_hit(h, label));
+    }
+
     // 2. Titles, starting at the first part.
     let mut titles = 0;
     for kind in [ItemType::Hymn, ItemType::Song, ItemType::Slide] {
         for i in store.list_items(Some(&kind), Some(query), None, "title", MAX_TITLES as i64, 0)? {
             let Some(item) = store.get_item(&i.id)?.filter(|_| titles < MAX_TITLES) else { continue };
-            let Some(first) = item.search_sections().into_iter().next() else { continue };
+            let Some(first) = item.parts().into_iter().next() else { continue };
             titles += 1;
             out.push(Found {
                 item_id: i.id,
                 key: first.key,
                 label: i.title,
                 source: kind_name(kind),
-                text: first.text.replace('\n', " "),
+                text: first.lines.join(" "),
             });
         }
     }
@@ -261,6 +267,7 @@ mod tests {
 
         let verses = search("for god so loved the wor");
         assert_eq!(verses[0].key, "john.3.16");
+        let verses: Vec<_> = verses.iter().filter(|f| f.item_id.starts_with("bible-")).collect();
         let mut keys: Vec<_> = verses.iter().map(|f| &f.key).collect();
         keys.sort();
         keys.dedup();

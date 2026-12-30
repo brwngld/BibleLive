@@ -4,6 +4,8 @@ import BibleReader from "./BibleReader";
 import ImportDialog from "./ImportDialog";
 import ItemView from "./ItemView";
 import SlideEditor from "./SlideEditor";
+import SongEditor from "./SongEditor";
+import { groupByBook } from "./songs";
 import Snippet from "./Snippet";
 import PageError from "../PageError";
 import {
@@ -53,6 +55,8 @@ export default function LibraryPage({
 
   const [opened, setOpened] = useState<Opened | null>(null);
   const [slides, setSlides] = useState<{ edit: ContentItem | null } | null>(null);
+  const [song, setSong] = useState<{ edit: ContentItem | null } | null>(null);
+  const [hymnBook, setHymnBook] = useState("");
 
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     setError(null);
@@ -65,6 +69,15 @@ export default function LibraryPage({
 
   useEffect(() => {
     run(async () => setStats(await api.getStats()));
+  }, [run, changes]);
+
+  // For the song editor, whatever is listed at the moment.
+  const [hymnBooks, setHymnBooks] = useState<string[]>([]);
+  useEffect(() => {
+    run(async () => {
+      const lists = await Promise.all(["hymn", "song"].map((itemType) => api.listContent({ itemType })));
+      setHymnBooks(groupByBook(lists.flat()).map((b) => b.book));
+    });
   }, [run, changes]);
 
   useEffect(() => {
@@ -111,9 +124,15 @@ export default function LibraryPage({
     setFound(null);
   };
 
-  const shown = (items ?? []).filter(
-    (i) => type !== "bible" || version === "all" || i.title.endsWith(`(${version})`),
-  );
+  const books = groupByBook(items ?? []);
+  const songs = type === "hymn" || type === "song";
+  // Gone when its last hymn was deleted or another type is listed.
+  const chosen = songs ? books.find((b) => b.book === hymnBook) : undefined;
+  const shown: { item: ContentSummary; number?: string }[] = chosen
+    ? chosen.songs
+    : (items ?? [])
+        .filter((i) => type !== "bible" || version === "all" || i.title.endsWith(`(${version})`))
+        .map((item) => ({ item }));
 
   return (
     <div className="page library">
@@ -138,6 +157,7 @@ export default function LibraryPage({
           />
           <button>Search</button>
         </form>
+        <button onClick={() => setSong({ edit: null })}>New song…</button>
         <button onClick={() => setSlides({ edit: null })}>New slides…</button>
         <button onClick={() => onImporting(true)}>Import…</button>
       </header>
@@ -188,7 +208,22 @@ export default function LibraryPage({
                     </select>
                   </>
                 )}
-                <select
+                {songs && books.length > 0 && (
+                  <select
+                    className="sort"
+                    aria-label="Hymn book"
+                    value={chosen?.book ?? ""}
+                    onChange={(e) => setHymnBook(e.currentTarget.value)}
+                  >
+                    <option value="">All hymn books</option>
+                    {books.map((b) => (
+                      <option key={b.book} value={b.book}>
+                        {b.book} ({b.songs.length})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {!chosen && <select
                   className="sort"
                   aria-label="Sort by"
                   value={sort}
@@ -199,7 +234,7 @@ export default function LibraryPage({
                       {o.label}
                     </option>
                   ))}
-                </select>
+                </select>}
               </div>
             </>
           )}
@@ -222,15 +257,18 @@ export default function LibraryPage({
                     <Snippet text={h.snippet} />
                   </button>
                 ))
-              : shown.map((i) => (
+              : shown.map(({ item: i, number }) => (
                   <button
-                    key={i.id}
+                    key={i.id + (number ?? "")}
                     className="list-row"
                     aria-current={opened?.item.id === i.id ? "true" : undefined}
                     onClick={() => run(() => open(i.id))}
                   >
                     <span className="list-title">
-                      <span>{i.title}</span>
+                      <span>
+                        {number && <b className="hymn-number">{number}</b>}{" "}
+                        {i.title}
+                      </span>
                       <span className="hint">
                         {[
                           type === "all" && ITEM_TYPE_LABELS[i.itemType],
@@ -246,7 +284,7 @@ export default function LibraryPage({
               <p className="hint">Try fewer words, or check the spelling.</p>
             )}
             {!found && items && shown.length === 0 && (
-              <p className="hint">Nothing here yet. Use Import or New slides to add something.</p>
+              <p className="hint">Nothing here yet. Use New song, New slides or Import to add something.</p>
             )}
           </div>
         </section>
@@ -261,6 +299,7 @@ export default function LibraryPage({
               key={opened.item.id}
               item={opened.item}
               onEditSlides={() => setSlides({ edit: opened.item })}
+              onEditSong={() => setSong({ edit: opened.item })}
               onSave={(item) =>
                 run(async () => {
                   await api.updateContent(item);
@@ -290,6 +329,17 @@ export default function LibraryPage({
             onImporting(false);
             stopSearching();
             run(() => reopen(item.id));
+          }}
+        />
+      )}
+      {song && (
+        <SongEditor
+          edit={song.edit}
+          books={hymnBooks}
+          onClose={() => setSong(null)}
+          onSaved={(id) => {
+            setSong(null);
+            run(() => reopen(id));
           }}
         />
       )}

@@ -406,9 +406,13 @@ pub async fn search_content(
     limit: Option<i64>,
 ) -> Result<Vec<SearchHit>, crate::content::ContentError> {
     let s = store.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || s.search(&query, limit.unwrap_or(50)))
-        .await
-        .map_err(|e| crate::content::ContentError::Other(e.to_string()))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut hits = s.find_hymn_number(&query)?;
+        hits.extend(s.search(&query, limit.unwrap_or(50))?);
+        Ok(hits)
+    })
+    .await
+    .map_err(|e| crate::content::ContentError::Other(e.to_string()))?
 }
 
 // ---- Import ---------------------------------------------------------------
@@ -430,6 +434,12 @@ fn default_language() -> String {
 }
 fn default_license() -> String {
     "unknown".to_string()
+}
+
+/// Pasted words, divided into the parts of a song and their order.
+#[tauri::command]
+pub fn split_song_text(text: String) -> serde_json::Value {
+    import::song_body(import::song_from_text(&text))
 }
 
 #[tauri::command]

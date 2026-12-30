@@ -293,6 +293,7 @@ pub fn run() {
             commands::delete_content,
             commands::search_content,
             commands::import_text_content,
+            commands::split_song_text,
             commands::import_file_content,
             commands::list_audio_devices,
             commands::get_voice_config,
