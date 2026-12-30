@@ -22,10 +22,6 @@ crash.log
 panic.log
 diagnostics-report.txt
 
-# ---- Manual build intermediates (final PDF at repo root IS tracked) ----
-docs/manual_build/*.pdf
-docs/manual_build/*.png
-
 # ---- Editor / OS / session junk ----
 .DS_Store
 Thumbs.db

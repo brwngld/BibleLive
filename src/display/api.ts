@@ -122,7 +122,7 @@ export interface FontOption {
   label: string;
   /** For a font without those letters: the most similar one that has them. */
   local?: string;
-  /** Comes with the app (src/fonts.css), so it looks the same on every PC. */
+  /** Comes with the app (src/fonts.css), so it looks the same on every PC and phone. */
   ours?: boolean;
 }
 

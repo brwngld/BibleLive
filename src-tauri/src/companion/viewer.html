@@ -7,6 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="mobile-web-app-capable" content="yes">
 <title>BibleLive</title>
+<link rel="stylesheet" href="/fonts.css">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: #000; color: #fff; overflow: hidden; }
@@ -157,6 +158,8 @@ function fit() {
   }
 }
 addEventListener('resize', fit);
+// Text measured before its font arrived was measured in another one.
+document.fonts?.addEventListener?.('loadingdone', fit);
 
 // Asks for the state and shows it. The PC holds the next request until
 // something changes, so updates arrive at once without asking all the time.

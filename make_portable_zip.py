@@ -1,8 +1,7 @@
 import zipfile, os
 
 EXCLUDE_DIRS = {'src-tauri/target', 'src-tauri/whisper-build', 'src-tauri/gen',
-                'node_modules', 'release', 'dist', '.video_agent',
-                'docs/manual_build'}
+                'node_modules', 'release', 'dist', '.video_agent'}
 EXCLUDE_EXT = {'.png'}
 out = '../BibleHub-dev-portable.zip'
 if os.path.exists(out):

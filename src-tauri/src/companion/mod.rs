@@ -37,6 +37,8 @@ const HOLD: Duration = Duration::from_secs(8);
 const WAKE: Duration = Duration::from_millis(60);
 const MAX_BODY: u64 = 16 * 1024;
 const PORTS: [u16; 6] = [8787, 8788, 8789, 8790, 8791, 8792];
+/// The fonts that come with the app; phones can have these and no other file.
+const FONTS_CSS: &str = include_str!("../../../src/fonts.css");
 const COOKIE: &str = "bl_session";
 const ADMIN_PIN_KEY: &str = "companion_admin_pin";
 const VIEWER_PIN_KEY: &str = "companion_viewer_pin";
@@ -568,6 +570,13 @@ fn handle_request(mut request: tiny_http::Request, app: &AppHandle, waiting: &Wa
         }
         (Get, "/img/content", Some(_)) => respond_image(request, app, &handle, false),
         (Get, "/img/bg", Some(_)) => respond_image(request, app, &handle, true),
+        (Get, "/fonts.css", Some(_)) => {
+            // The app's own list. Phones show the words in another font until
+            // the right one has arrived, instead of showing nothing.
+            let css = FONTS_CSS.replace("@font-face {", "@font-face { font-display: swap;");
+            respond(request, 200, "text/css; charset=utf-8", css.into(), None);
+        }
+        (Get, p, Some(_)) if is_font(p) => respond_font(request, app, p.into()),
         (Get, "/state", Some(Role::Admin)) => {
             state_or_wait(request, waiting, snapshot(app, &handle), "/state", Role::Admin, token)
         }
@@ -656,6 +665,45 @@ fn respond_image(request: tiny_http::Request, app: &AppHandle, handle: &Companio
         Some((mime, bytes)) => respond(request, 200, mime, bytes, None),
         None => respond_json(request, 404, err("no image")),
     }
+}
+
+fn is_font(path: &str) -> bool {
+    path.starts_with("/fonts/") && FONTS_CSS.contains(&format!("url(\"{path}\")"))
+}
+
+/// A font, compressed. That takes a moment, so it is done once, not for
+/// every phone.
+fn packed_font(app: &AppHandle, path: &str) -> Option<Arc<Vec<u8>>> {
+    static PACKED: Mutex<Option<HashMap<String, Arc<Vec<u8>>>>> = Mutex::new(None);
+    let mut packed = PACKED.lock();
+    let packed = packed.get_or_insert_with(HashMap::new);
+    if let Some(font) = packed.get(path) {
+        return Some(font.clone());
+    }
+    let font = app.asset_resolver().get(path.into())?;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, &font.bytes).ok()?;
+    let font = Arc::new(gz.finish().ok()?);
+    packed.insert(path.into(), font.clone());
+    Some(font)
+}
+
+/// Fonts are large, so each is sent on its own thread (phones on slow Wi-Fi
+/// must not hold up the others) and kept by the phone for a week.
+fn respond_font(request: tiny_http::Request, app: &AppHandle, path: String) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(font) = packed_font(&app, &path) else {
+            return respond_json(request, 404, err("no such font"));
+        };
+        let header = |k: &str, v: &str| tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap();
+        let _ = request.respond(
+            tiny_http::Response::from_data(font.as_slice())
+                .with_header(header("Content-Type", "font/ttf"))
+                .with_header(header("Content-Encoding", "gzip"))
+                .with_header(header("Cache-Control", "private, max-age=604800")),
+        );
+    });
 }
 
 #[derive(Serialize)]
@@ -851,7 +899,15 @@ fn err(msg: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::session_token;
+    use super::{is_font, session_token};
+
+    #[test]
+    fn only_fonts_can_be_asked_for() {
+        assert!(is_font("/fonts/CharisSIL-Regular.ttf"));
+        for p in ["/fonts/", "/fonts/Nope.ttf", "/fonts/../index.html", "/fonts/NotoSans-OFL.txt", "/index.html"] {
+            assert!(!is_font(p), "{p}");
+        }
+    }
 
     #[test]
     fn reads_only_its_own_cookie() {

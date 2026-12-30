@@ -11,7 +11,7 @@ import {
 } from "./api";
 
 const FONT_GROUPS = [
-  ["In BibleLive, same on every PC (Twi and Ewe too)", FONT_OPTIONS.filter((f) => f.ours)],
+  ["In BibleLive, same on every PC and phone (Twi and Ewe too)", FONT_OPTIONS.filter((f) => f.ours)],
   ["From Windows, with Twi and Ewe letters", FONT_OPTIONS.filter((f) => !f.ours && !f.local)],
   ["From Windows, English letters only", FONT_OPTIONS.filter((f) => f.local)],
 ] as const;
