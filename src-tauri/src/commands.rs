@@ -407,8 +407,24 @@ pub async fn search_content(
 ) -> Result<Vec<SearchHit>, crate::content::ContentError> {
     let s = store.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
+        s.search_everything(&query, limit.unwrap_or(50))
+    })
+    .await
+    .map_err(|e| crate::content::ContentError::Other(e.to_string()))?
+}
+
+/// Songs only, by hymn number or by words that may be a little wrong.
+#[tauri::command]
+pub async fn find_songs(
+    store: State<'_, ContentStore>,
+    query: String,
+    limit: usize,
+) -> Result<Vec<SearchHit>, crate::content::ContentError> {
+    let s = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
         let mut hits = s.find_hymn_number(&query)?;
-        hits.extend(s.search(&query, limit.unwrap_or(50))?);
+        hits.extend(s.find_songs(&query, limit)?);
+        hits.truncate(limit);
         Ok(hits)
     })
     .await

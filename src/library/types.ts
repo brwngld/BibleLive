@@ -67,6 +67,8 @@ export interface SearchHit {
   rank: number;
   itemType: ItemType;
   itemTitle: string;
+  /** For a song found by its words: the share of them it has, 0 to 1. */
+  score?: number;
 }
 
 export interface LibraryStats {

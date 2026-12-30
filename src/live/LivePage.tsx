@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { queueApi, serviceApi, type QueueEntry, type SessionMeta } from "./api";
 import * as lib from "../library/api";
-import { firstPart, groupByBook, hasNumber } from "../library/songs";
-import type { ContentSummary } from "../library/types";
+import { firstPart, groupByBook, hasNumber, placeOfHit } from "../library/songs";
+import Snippet from "../library/Snippet";
+import type { ContentSummary, SearchHit } from "../library/types";
 import { voiceApi } from "../voice/api";
 import HeardList from "../voice/HeardList";
 import ListenMode from "../voice/ListenMode";
@@ -59,6 +60,7 @@ export default function LivePage() {
 
   const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [reference, setReference] = useState("");
+  const [songs, setSongs] = useState<SearchHit[]>([]);
   const [library, setLibrary] = useState<ContentSummary[]>([]);
 
   const fail = useCallback((e: unknown) => setError(String(e)), []);
@@ -140,6 +142,23 @@ export default function LivePage() {
 
   const changeQueue = (fn: () => Promise<unknown>) => run(() => fn().then(refreshQueue));
 
+  // Words of a song find it while they are typed; "John 3:16" is no song.
+  useEffect(() => {
+    const text = reference.trim();
+    if (text.length < 4 || /\d\s*[:.]\s*\d/.test(text)) {
+      setSongs([]);
+      return;
+    }
+    let current = true;
+    const t = window.setTimeout(() => {
+      lib.findSongs(text, 4).then((r) => current && setSongs(r)).catch(fail);
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(t);
+    };
+  }, [reference, fail]);
+
   const addReference = () => {
     const text = reference.trim();
     // "MHB 427", or a whole title.
@@ -147,19 +166,26 @@ export default function LivePage() {
     if (song) {
       addItem(song.id);
       setReference("");
-    } else if (text) changeQueue(() => queueApi.addReference(text).then(() => setReference("")));
+    } else if (text)
+      changeQueue(async () => {
+        // Looked up again: the list may still be for what was typed before.
+        const [best] = /\d/.test(text) ? [] : await lib.findSongs(text, 1);
+        if ((best?.score ?? 0) >= 0.75) await queueSong(best.itemId);
+        else await queueApi.addReference(text);
+        setReference("");
+      });
   };
 
-  const addItem = (id: string) =>
-    changeQueue(async () => {
-      const full = await lib.getContent(id);
-      await queueApi.addItem({
-        itemId: id,
-        ...firstPart(full),
-        title: full.title,
-        kind: full.itemType === "slide" ? "slide" : "lyrics",
-      });
+  const queueSong = async (id: string) => {
+    const full = await lib.getContent(id);
+    await queueApi.addItem({
+      itemId: id,
+      ...firstPart(full),
+      title: full.title,
+      kind: full.itemType === "slide" ? "slide" : "lyrics",
     });
+  };
+  const addItem = (id: string) => changeQueue(() => queueSong(id));
 
   const others = (name: string, type: string) => ({
     name,
@@ -379,8 +405,8 @@ export default function LivePage() {
                   }}
                 >
                   <input
-                    aria-label="Scripture reference or hymn number"
-                    placeholder="John 3:16-18, or a hymn number"
+                    aria-label="Scripture reference, hymn number or words of a song"
+                    placeholder="John 3:16, hymn number or song words"
                     value={reference}
                     onChange={(e) => setReference(e.currentTarget.value)}
                   />
@@ -388,6 +414,37 @@ export default function LivePage() {
                     <Icon name="plus" /> Add
                   </button>
                 </form>
+                {songs.length > 0 && (
+                  <ul className="song-matches" aria-label="Songs with these words">
+                    {songs.map((h) => (
+                      <li key={h.itemId}>
+                        <div className="queue-text">
+                          <b>{h.score === undefined ? h.sectionLabel : h.itemTitle}</b>
+                          <span className="hint">{h.score === undefined ? h.itemTitle : placeOfHit(h)}</span>
+                          <Snippet text={h.snippet} />
+                        </div>
+                        <button
+                          onClick={() => {
+                            addItem(h.itemId);
+                            setReference("");
+                          }}
+                        >
+                          Add
+                        </button>
+                        <button
+                          onClick={() =>
+                            run(async () => {
+                              await displayApi.setSection(slot, h.itemId, h.sectionKey);
+                              setReference("");
+                            })
+                          }
+                        >
+                          Show
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 <select
                   className="add-item"
                   aria-label="Add a song or slide"

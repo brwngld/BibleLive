@@ -332,6 +332,9 @@ pub struct SearchHit {
     pub rank: f64,
     pub item_type: ItemType,
     pub item_title: String,
+    /// For a song found by its words: the share of them it has, 0 to 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score: Option<f32>,
 }
 
 pub fn slugify(s: &str) -> String {

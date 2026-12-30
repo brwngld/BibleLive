@@ -5,7 +5,7 @@ import ImportDialog from "./ImportDialog";
 import ItemView from "./ItemView";
 import SlideEditor from "./SlideEditor";
 import SongEditor from "./SongEditor";
-import { groupByBook } from "./songs";
+import { groupByBook, placeOfHit } from "./songs";
 import Snippet from "./Snippet";
 import PageError from "../PageError";
 import {
@@ -148,7 +148,7 @@ export default function LibraryPage({
           <input
             type="search"
             aria-label="Search the library"
-            placeholder="Search for words, a title or a verse"
+            placeholder="Type or paste words, a title or a verse"
             value={query}
             onChange={(e) => {
               setQuery(e.currentTarget.value);
@@ -251,8 +251,9 @@ export default function LibraryPage({
                     onClick={() => run(() => openHit(h))}
                   >
                     <span className="list-title">
-                      <b>{h.sectionLabel}</b>
-                      <span className="hint">{h.itemTitle}</span>
+                      {/* A song is known by its title, a verse by its place. */}
+                      <b>{h.score === undefined ? h.sectionLabel : h.itemTitle}</b>
+                      <span className="hint">{h.score === undefined ? h.itemTitle : placeOfHit(h)}</span>
                     </span>
                     <Snippet text={h.snippet} />
                   </button>

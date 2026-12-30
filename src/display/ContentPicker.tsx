@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { displayApi } from "./api";
 import * as lib from "../library/api";
 import Snippet from "../library/Snippet";
-import { matches, orderOf, place } from "../library/songs";
+import { matches, orderOf, place, placeOfHit } from "../library/songs";
 import type { ContentItem, ContentSummary, SearchHit } from "../library/types";
 
 export type PickerKind = "scripture" | "lyrics" | "slide";
@@ -101,12 +101,26 @@ export default function ContentPicker({
       // Direct reference or quote — search handles both.
       const results = await lib.searchContent(query);
       setHits(results.filter((h) => h.itemType === "bible"));
-    } else {
+    } else if (kind === "slide") {
       const results = await lib.searchContent(query);
-      const types = kind === "slide" ? ["slide"] : ["hymn", "song"];
-      setHits(results.filter((h) => types.includes(h.itemType)));
+      setHits(results.filter((h) => h.itemType === "slide"));
+    } else {
+      setHits(await lib.findSongs(query, 10));
     }
   }
+
+  // Songs are looked up by their words while typing.
+  useEffect(() => {
+    if (kind !== "lyrics" || query.trim().length < 4) return;
+    let current = true;
+    const t = window.setTimeout(() => {
+      lib.findSongs(query, 10).then((r) => current && setHits(r)).catch(console.error);
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(t);
+    };
+  }, [kind, query]);
 
   async function selectItem(item: ContentSummary) {
     setSelected(item);
@@ -282,7 +296,7 @@ export default function ContentPicker({
                     ? "Reference or words… e.g. John 3:16 / for God so loved"
                     : kind === "slide"
                       ? "Search slides…"
-                      : "Title, hymn number or words"
+                      : "Title, hymn number, or words (typed or pasted)"
                 }
               />
               <button onClick={runSearch}>Search</button>
@@ -310,7 +324,7 @@ export default function ContentPicker({
                   .filter((h) => !titled.some((i) => i.id === h.itemId))
                   .map((h) => (
                     <button key={h.itemId + h.sectionKey} className="list-row" onClick={() => choose(h)}>
-                      <b>{h.itemTitle}</b> <span className="muted">{h.sectionLabel}</span>
+                      <b>{h.itemTitle}</b> <span className="muted">{placeOfHit(h)}</span>
                       <Snippet text={h.snippet} />
                     </button>
                   ))}

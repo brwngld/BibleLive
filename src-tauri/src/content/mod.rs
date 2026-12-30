@@ -7,6 +7,7 @@
 //! `search_fts` index.
 
 pub mod import;
+pub mod lyrics;
 pub mod model;
 pub mod seed;
 
@@ -105,6 +106,9 @@ CREATE TABLE IF NOT EXISTS service_queue (
 pub struct ContentStore {
     conn: Arc<parking_lot::Mutex<Connection>>,
     word_counts: Arc<OnceLock<WordCounts>>,
+    /// For `find_songs`. Whatever changes the library clears it, while it
+    /// still holds `conn`.
+    songs: Arc<parking_lot::Mutex<Option<Arc<lyrics::Index>>>>,
 }
 
 /// In how many English verses each word appears, and how many there are.
@@ -175,6 +179,7 @@ impl ContentStore {
         let store = Self {
             conn: Arc::new(parking_lot::Mutex::new(conn)),
             word_counts: Arc::default(),
+            songs: Arc::default(),
         };
 
         if store.is_empty()? {
@@ -293,6 +298,7 @@ impl ContentStore {
         // A backup from an older version lacks what was added since.
         bring_up_to_date(&tx)?;
         tx.commit()?;
+        *self.songs.lock() = None;
         Ok(())
     }
 
@@ -320,6 +326,7 @@ impl ContentStore {
             insert_search_row(&tx, &item.id, &s.key, &s.label, &s.text)?;
         }
         tx.commit()?;
+        *self.songs.lock() = None;
         Ok(())
     }
 
@@ -353,6 +360,7 @@ impl ContentStore {
             insert_search_row(&tx, &item.id, &s.key, &s.label, &s.text)?;
         }
         tx.commit()?;
+        *self.songs.lock() = None;
         Ok(())
     }
 
@@ -360,6 +368,7 @@ impl ContentStore {
         let conn = self.conn.lock();
         conn.execute("DELETE FROM search_fts WHERE item_id = ?1", params![id])?;
         conn.execute("DELETE FROM content_items WHERE id = ?1", params![id])?;
+        *self.songs.lock() = None;
         Ok(())
     }
 
@@ -509,6 +518,7 @@ impl ContentStore {
                 rank: 0.0,
                 item_type: item.item_type,
                 item_title: format!("{} {}", place.book, place.number),
+                score: None,
             });
         }
         Ok(out)
@@ -608,6 +618,7 @@ impl ContentStore {
                 rank: r.get(4)?,
                 item_type: ItemType::from_str_lossy(&r.get::<_, String>(5)?),
                 item_title: r.get(6)?,
+                score: None,
             };
             Ok((hit, r.get::<_, bool>(7)?))
         })?;

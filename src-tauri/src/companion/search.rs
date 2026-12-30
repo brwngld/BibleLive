@@ -1,6 +1,7 @@
 //! Search from the admin's phone: a typed reference, a title, or words from
 //! a verse or song, all in one box.
 
+use crate::content::lyrics::{CLOSE, SURE};
 use crate::content::model::{plain_letters, ItemType, SearchHit};
 use crate::content::seed::{bible_of, BIBLES};
 use crate::content::{ContentError, ContentStore};
@@ -178,15 +179,31 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
         }
     }
 
-    // 3. Words: the exact phrase first, then the same words in any order.
-    // Songs come before verses, one result per song. The Bible versions often
-    // share the wording, so each verse is listed once.
+    // 3. Words: the exact phrase first, then the same words in any order,
+    // then songs that only have nearly these words. Songs come before verses,
+    // one result per song. The Bible versions often share the wording, so
+    // each verse is listed once.
     let (mut songs, mut verses) = (0, 0);
     // For a single word the two are the same search.
-    let passes: &[bool] = if query.contains(char::is_whitespace) { &[true, false] } else { &[false] };
+    let phrase = query.contains(char::is_whitespace);
+    let passes: &[bool] = if phrase { &[true, false] } else { &[false] };
+    let mut like = if phrase { store.find_songs(query, MAX_SONGS)? } else { Vec::new() };
+    let mut add_songs = |least: f32, out: &mut Vec<Found>, songs: &mut usize| {
+        while like.first().is_some_and(|h| h.score >= Some(least)) {
+            let h = like.remove(0);
+            if *songs < MAX_SONGS && !out.iter().any(|f| f.item_id == h.item_id) {
+                *songs += 1;
+                let label = format!("{}, {}", h.item_title, h.section_label);
+                out.push(from_hit(h, label));
+            }
+        }
+    };
     for &exact in passes {
+        add_songs(if exact { SURE } else { CLOSE }, &mut out, &mut songs);
         for h in store.search_kind(query, false, exact, 60)? {
-            if songs < MAX_SONGS && is_song(h.item_type) && !out.iter().any(|f| f.item_id == h.item_id) {
+            // Songs with these words somewhere, far apart, are no help.
+            let wanted = if phrase { h.item_type == ItemType::Slide } else { is_song(h.item_type) };
+            if songs < MAX_SONGS && wanted && !out.iter().any(|f| f.item_id == h.item_id) {
                 songs += 1;
                 let label = format!("{}, {}", h.item_title, h.section_label);
                 out.push(from_hit(h, label));
@@ -199,6 +216,15 @@ pub fn find(store: &ContentStore, query: &str) -> Result<Vec<Found>, ContentErro
                 out.push(from_hit(h, label));
             }
         }
+    }
+    add_songs(0.0, &mut out, &mut songs);
+    if songs == 0 && !phrase {
+        like = store.find_songs(query, MAX_SONGS)?; // one word, perhaps misspelt
+        like.retain(|h| !out.iter().any(|f| f.item_id == h.item_id));
+        out.extend(like.into_iter().map(|h| {
+            let label = format!("{}, {}", h.item_title, h.section_label);
+            from_hit(h, label)
+        }));
     }
     Ok(out)
 }
@@ -216,8 +242,12 @@ pub fn local_label(item_id: &str, first_verse: &str, r: &Reference) -> String {
 }
 
 fn from_hit(h: SearchHit, label: String) -> Found {
+    let mut source = if h.item_type == ItemType::Bible { version_of(&h.item_id) } else { kind_name(h.item_type) };
+    if let Some(score) = h.score.filter(|s| *s < SURE) {
+        source = format!("{source}, {:.0}% match", score * 100.0);
+    }
     Found {
-        source: if h.item_type == ItemType::Bible { version_of(&h.item_id) } else { kind_name(h.item_type) },
+        source,
         item_id: h.item_id,
         key: h.section_key,
         label,
@@ -264,6 +294,10 @@ mod tests {
         assert_eq!((title[0].label.as_str(), title[0].source.as_str()), ("Amazing Grace", "Hymn"));
         let words = search("saved a wretch");
         assert!(words[0].label.starts_with("Amazing Grace, "), "{}", words[0].label);
+
+        let nearly = search("amazing grace so sweet a sound that save a wretch");
+        assert!(nearly[0].label.starts_with("Amazing Grace, ") && nearly[0].source.ends_with("% match"));
+        assert!(search("amzing").iter().any(|f| f.label.starts_with("Amazing Grace, ")));
 
         let verses = search("for god so loved the wor");
         assert_eq!(verses[0].key, "john.3.16");

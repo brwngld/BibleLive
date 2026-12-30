@@ -1,4 +1,4 @@
-import type { ContentItem, ContentSummary, Hymnal, Section } from "./types";
+import type { ContentItem, ContentSummary, Hymnal, SearchHit, Section } from "./types";
 
 /** Helpers for songs and hymns. A part is written once in `body.sections`;
  *  `body.order` lists the positions in the order they are sung. */
@@ -32,6 +32,11 @@ export function firstPart(item: ContentItem) {
   const slug = label.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
   return { label, key: slug ? `${slug}-${i + 1}` : `section-${i + 1}` };
 }
+
+/** "Verse 2, 88% match": where the words are, and how sure it is unless
+ *  every word is there. */
+export const placeOfHit = (h: SearchHit) =>
+  h.sectionLabel + ((h.score ?? 1) < 0.97 ? `, ${Math.round(h.score! * 100)}% match` : "");
 
 export const isChorus = (s: Pick<Section, "label">) => /^(chorus|refrain)/i.test(s.label.trim());
 

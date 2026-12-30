@@ -29,8 +29,10 @@
 
 
 .live .add-item { width: 100%; }
-.queue li { display: flex; align-items: center; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.queue li, .song-matches li { display: flex; align-items: center; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .queue li > button:last-child { margin-left: 6px; }
+.song-matches { margin: 0; padding: 0; list-style: none; }
+.song-matches li { gap: 6px; }
 .queue-text { flex: 1; min-width: 0; }
 .queue-text > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
