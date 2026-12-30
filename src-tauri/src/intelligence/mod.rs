@@ -310,6 +310,7 @@ struct Patterns {
     chapter: Regex,
     spoken_verse: Regex,
     loose_pair: Regex,
+    paired: Regex,
     joined: Regex,
     bare_chapter: Regex,
 }
@@ -336,6 +337,8 @@ fn patterns() -> &'static Patterns {
             )),
             // 4. "Philippians 4-13", "John 3. 16": probably a verse.
             loose_pair: re(format!(r"(?i)\b({said})\s+(\d{{1,3}})\s*[- ]\s*(\d{{1,3}})\b")),
+            // "2 Chronicles by 7 and 14", "John 3 by 16": also said for a verse.
+            paired: re(format!(r"(?i)\b({said})\s+(?:(?:by|chapter)\s+)?({n})\s+(?:and|by)\s+({n})\b")),
             // 5. "John 316": the colon went missing altogether.
             joined: re(format!(r"(?i)\b({said})\s+(\d{{3,4}})\b")),
             // 6. "Psalm 23"
@@ -445,6 +448,17 @@ pub fn parse_references(text: &str) -> Vec<Reference> {
                 }
             }
         }
+        for cap in p.paired.captures_iter(&norm) {
+            // "his job 3 and 2 children", as below.
+            if matches!(&cap[1], "job" | "mark" | "numbers") && !cap[0].contains(" by ") {
+                continue;
+            }
+            if let (Some(ch), Some(v)) = (number(cap.get(2)), number(cap.get(3))) {
+                if let Some(r) = make(&cap[1], ch, Some(v), None, 0.7) {
+                    push(r, &mut out);
+                }
+            }
+        }
         for cap in p.joined.captures_iter(&norm) {
             for at in 1..=2 {
                 let (ch, v) = cap[2].split_at(at);
@@ -496,6 +510,13 @@ fn resolve_book(matched: &str) -> Option<String> {
 
 use crate::content::model::SearchHit;
 
+/// A phrase lighter than this is everyday speech that happens to be in some
+/// verse ("and I will give you a", "the words of God but").
+const MIN_QUOTE_WEIGHT: f32 = 5.2;
+/// Below this it may be a quote: offered on a card, never shown by itself.
+const SURE_QUOTE_WEIGHT: f32 = 7.8;
+const UNSURE_QUOTE: f32 = 0.7;
+
 /// Attempt exact-phrase quote detection in the last words of the transcript.
 /// Requires a contiguous phrase of ≥5 words that fully appears in a section.
 pub fn match_quote(store: &ContentStore, text: &str) -> Option<(SearchHit, f32)> {
@@ -516,6 +537,14 @@ pub fn match_quote(store: &ContentStore, text: &str) -> Option<(SearchHit, f32)>
             let Ok(mut hits) = store.search_phrase(&fts, 6) else {
                 continue;
             };
+            if hits.is_empty() {
+                continue;
+            }
+            let weight = store.phrase_weight(&words[start..start + len]).unwrap_or(0.0);
+            if weight < MIN_QUOTE_WEIGHT {
+                continue;
+            }
+            let most = if weight < SURE_QUOTE_WEIGHT { UNSURE_QUOTE } else { 0.98 };
             // Prefer the KJV rendering when a verse exists in several
             // translations — matching is KJV-first by design.
             hits.sort_by_key(|h| !h.item_id.starts_with("bible-kjv-"));
@@ -526,7 +555,7 @@ pub fn match_quote(store: &ContentStore, text: &str) -> Option<(SearchHit, f32)>
                     if score >= 0.99 {
                         let confidence =
                             0.55 + 0.45 * (len as f32 / words.len().min(14) as f32);
-                        return Some((hit, confidence.min(0.98)));
+                        return Some((hit, confidence.min(most)));
                     }
                 }
             }
@@ -587,7 +616,10 @@ pub fn match_quote_candidates(
             hits.dedup_by(|a, b| a.section_key == b.section_key);
             // Distinctiveness gate: a phrase living in many sections
             // identifies nothing — skip it for live suggestions.
-            if hits.len() > 3 {
+            if hits.is_empty() || hits.len() > 3 {
+                continue;
+            }
+            if store.phrase_weight(&words[start..start + len]).unwrap_or(0.0) < MIN_QUOTE_WEIGHT {
                 continue;
             }
             for hit in hits {
@@ -1059,11 +1091,34 @@ mod tests {
             ("Please find Habakuk chapter 2 verse 4.", "habakkuk.2.4"),
             ("the book of Revelations 3:20", "revelation.3.20"),
             ("Romans 8 from verse 28", "romans.8.28"),
+            ("Number one, let's read 2 Chronicles by 7 and 14.", "2-chronicles.7.14"),
+            ("second Chronicles seven and fourteen", "2-chronicles.7.14"),
+            ("John 3 by 16", "john.3.16"),
+            ("Mark by 16 and 15", "mark.16.15"),
         ] {
             let svc = crate::session::ServiceState::new();
             let got = analyze_transcript(test_store(), &svc, heard);
             assert_eq!(got.first().map(|s| s.section_key.as_str()), Some(want), "{heard}");
         }
+    }
+
+    /// Heard in a real sermon: ordinary words that happen to be in a verse.
+    #[test]
+    fn everyday_words_are_not_quotes() {
+        let found = |text: &str| match_quote(test_store(), text).map(|(h, c)| (h.section_key, c));
+        assert_eq!(found("And I will give you a life."), None);
+        assert_eq!(found("you don't know the words of God, but I would wish"), None);
+        let (_, maybe) = found("we have to do all the things that we have to do").expect("may be offered");
+        assert!(maybe < 0.75, "must never project itself: {maybe}");
+        for (text, want) in [
+            ("If my people, which are called by my name, shall humble themselves", "2-chronicles.7.14"),
+            ("I go to prepare a place for you", "john.14.2"),
+            ("The Lord is my shepherd, I shall not want", "psalms.23.1"),
+        ] {
+            let (key, sure) = found(text).expect(text);
+            assert!(key == want && sure >= 0.75, "{text}: {key} {sure}");
+        }
+        assert_eq!(found("have not I commanded thee").expect("a quote").0, "joshua.1.9");
     }
 
     #[test]
@@ -1111,6 +1166,7 @@ mod tests {
             "I am 40 verse or not",
             "please sing song 5 verse 2",
             "hymn number 5 verse 2",
+            "he lost his job 3 and 2 children were sick",
             "he lost his job 3 years ago and has 2 children",
             "either 3 or 4 of you",
             "turn to John 3:99",

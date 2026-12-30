@@ -63,7 +63,7 @@ fn voice_check() {
         let mut free = 0.0f64;
         let (mut stt_secs, mut match_secs) = (Vec::new(), Vec::new());
         let mut heard: Vec<String> = Vec::new();
-        let mut found: Vec<(f64, String, f32, &str)> = Vec::new();
+        let mut found: Vec<(f64, String, f32, &str, String)> = Vec::new();
         for (i, frame) in audio.chunks_exact(FRAME).enumerate() {
             let now = (i + 1) as f64 * 0.03;
             let (mut buf, is_final) = match seg.feed(frame) {
@@ -89,7 +89,7 @@ fn voice_check() {
                 if let Some(s) = live.observe(&store, &text) {
                     if let Some(s) = service.upsert_suggestion(s) {
                         let at = now.max(free) + t.elapsed().as_secs_f64();
-                        found.push((at, s.section_key, s.confidence, "live"));
+                        found.push((at, s.section_key, s.confidence, "live", text.clone()));
                     }
                 }
             }
@@ -104,7 +104,7 @@ fn voice_check() {
                 }
                 for s in finals {
                     let at = now.max(free) + t.elapsed().as_secs_f64();
-                    found.push((at, s.section_key, s.confidence, "checked"));
+                    found.push((at, s.section_key, s.confidence, "checked", text.clone()));
                 }
             }
             match_secs.push(t.elapsed().as_secs_f64() - stt_secs.last().unwrap());
@@ -113,7 +113,7 @@ fn voice_check() {
                 live.retire();
                 service.clear_utterance_suppressions();
                 last_flush.clear();
-                heard.push(text);
+                heard.push(format!("[{:02}:{:02}] {text}", now as u32 / 60, now as u32 % 60));
             }
         }
 
@@ -145,12 +145,12 @@ fn voice_check() {
             avg(&stt_secs),
             avg(&match_secs)
         );
-        println!("    heard: {}", heard.join(" / "));
+        println!("    heard: {}", heard.join("\n           "));
         let mut last = String::new();
-        for (at, key, conf, how) in &found {
+        for (at, key, conf, how, text) in &found {
             let row = format!("{key} {conf:.2} {how}");
             if row != last {
-                println!("    {at:5.1}s {row}{}", if ok(key) { "" } else { "  <-- wrong" });
+                println!("    {at:5.1}s {row}{}", if ok(key) { String::new() } else { format!("  <-- wrong, from: {text}") });
             }
             last = row;
         }

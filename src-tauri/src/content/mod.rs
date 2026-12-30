@@ -12,8 +12,9 @@ pub mod seed;
 
 use model::{ContentItem, ContentSummary, ItemType, LabeledSection, SearchHit};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ContentError {
@@ -103,6 +104,13 @@ CREATE TABLE IF NOT EXISTS service_queue (
 #[derive(Clone)]
 pub struct ContentStore {
     conn: Arc<parking_lot::Mutex<Connection>>,
+    word_counts: Arc<OnceLock<WordCounts>>,
+}
+
+/// In how many English verses each word appears, and how many there are.
+struct WordCounts {
+    verses: f32,
+    with_word: HashMap<String, f32>,
 }
 
 impl ContentStore {
@@ -162,6 +170,7 @@ impl ContentStore {
         ))?;
         let store = Self {
             conn: Arc::new(parking_lot::Mutex::new(conn)),
+            word_counts: Arc::default(),
         };
 
         if store.is_empty()? {
@@ -458,6 +467,48 @@ impl ContentStore {
     /// used by quote matching.
     pub fn search_phrase(&self, fts_query: &str, limit: i64) -> Result<Vec<SearchHit>, ContentError> {
         self.search_where(fts_query, "AND (ci.item_type != 'bible' OR ci.language = 'en')", limit)
+    }
+
+    /// How much a phrase says about where it comes from: rare words weigh
+    /// more. "and I will give you a" is about 5, "the Lord is my shepherd I
+    /// shall not want" about 11. `words` are lowercase.
+    pub fn phrase_weight(&self, words: &[String]) -> Result<f32, ContentError> {
+        let counts = match self.word_counts.get() {
+            Some(c) => c,
+            None => {
+                let c = self.count_words()?;
+                self.word_counts.get_or_init(|| c)
+            }
+        };
+        let weight = |w: &String| {
+            let with = counts.with_word.get(w).copied().unwrap_or(0.0);
+            (counts.verses / (with + 1.0)).log10().max(0.0)
+        };
+        Ok(words.iter().map(weight).sum())
+    }
+
+    /// Takes a moment, so it is done once, when a phrase is first weighed.
+    fn count_words(&self) -> Result<WordCounts, ContentError> {
+        let conn = self.conn.lock();
+        let mut stmt = conn.prepare("SELECT text FROM search_index WHERE item_id LIKE ?1")?;
+        let mut counts = WordCounts { verses: 0.0, with_word: HashMap::new() };
+        for bible in seed::BIBLES.iter().filter(|b| b.is_english()) {
+            let mut rows = stmt.query([format!("bible-{}-%", bible.code)])?;
+            while let Some(row) = rows.next()? {
+                counts.verses += 1.0;
+                let text = row.get::<_, String>(0)?.to_lowercase().replace('’', "'");
+                let words = text.split(|c: char| !(c.is_alphanumeric() || c == '\''));
+                for w in words.filter(|w| !w.is_empty()).collect::<HashSet<_>>() {
+                    match counts.with_word.get_mut(w) {
+                        Some(n) => *n += 1.0,
+                        None => {
+                            counts.with_word.insert(w.to_string(), 1.0);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(counts)
     }
 
     /// Like `search`, but only in the Bible or only in everything else, so
