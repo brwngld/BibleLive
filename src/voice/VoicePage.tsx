@@ -9,8 +9,8 @@ import { onLevel, onOnlineTranscript, onPartialTranscript, onTranscript, voiceAp
 import "./voice.css";
 
 /**
- * VOICE: what the microphone hears, word for word, next to the scripture found
- * in it. Live Service shows the same matches in short during a service.
+ * VOICE: what the microphone hears, word for word, next to the scripture and
+ * songs found in it. Live Service shows the same matches in short during a service.
  */
 export default function VoicePage() {
   const [error, setError] = useState<string | null>(null);
@@ -134,11 +134,11 @@ export default function VoicePage() {
           <div className="side-body">
             <ListenMode run={run} explain />
             <div className="side-head">
-              <h2>Scripture heard</h2>
+              <h2>Heard</h2>
             </div>
             <HeardList {...heard} slot={slot} run={run} />
             {heard.pending.length === 0 && heard.undoable.length === 0 && (
-              <p className="hint">Readings and quotes the app recognises appear here.</p>
+              <p className="hint">Readings, quotes and songs the app recognises appear here.</p>
             )}
             {heard.earlier.length > 0 && (
               <>

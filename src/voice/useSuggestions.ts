@@ -4,7 +4,7 @@ import { onAutoShown, onSuggestion, voiceApi, type Suggestion } from "./api";
 
 type Run = (fn: () => Promise<unknown>) => Promise<void>;
 
-/** Scripture the app has heard, for the pages that offer to show it. */
+/** Scripture and songs the app has heard, for the pages that offer to show it. */
 export function useSuggestions(run: Run) {
   const [all, setAll] = useState<Suggestion[]>([]);
   /** Display each match went to by itself, while Undo is still offered. */

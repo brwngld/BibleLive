@@ -27,8 +27,11 @@ export interface AudioTestResult {
 
 export interface Suggestion {
   id: string;
-  /** "online": from online listening, so without a measure of how sure it is. */
-  kind: "reference" | "quote" | "online";
+  /**
+   * "online" is from online listening and "song" from singing; neither comes
+   * with a measure of how sure it is.
+   */
+  kind: "reference" | "quote" | "online" | "song";
   label: string;
   itemId: string;
   sectionKey: string;

@@ -367,7 +367,64 @@ impl Index {
         let least = found.first().map_or(0.0, |f| f.0 * 0.6);
         found.into_iter().filter(|f| f.0 >= least).take(limit).map(|f| f.1).collect()
     }
+
+    /// The songs that words heard from singing may come from, the clearest
+    /// first. Many of the words are heard wrongly, so what counts is not how
+    /// many of them fit, but how unlikely it is that so many fit by chance.
+    fn hear(&self, text: &str, limit: usize) -> Vec<Heard> {
+        let groups: Vec<Vec<Asked>> =
+            groups_of(text).iter().map(|g| g.iter().map(|w| self.ask(w, false)).collect()).collect();
+        let last: Vec<String> = groups_of(text).concat();
+        let last: Vec<Asked> = last[last.len().saturating_sub(20)..].iter().map(|w| self.ask(w, false)).collect();
+        let mut shared = vec![0.0f32; self.songs.len()];
+        for a in groups.iter().flatten() {
+            let songs: HashSet<usize> = a.like.iter().flat_map(|(id, _)| self.vocabulary[*id].1.iter().copied()).collect();
+            songs.into_iter().for_each(|s| shared[s] += a.weight);
+        }
+        let mut songs: Vec<usize> = (0..self.songs.len()).filter(|s| shared[*s] > 0.0).collect();
+        songs.sort_by(|a, b| shared[*b].total_cmp(&shared[*a]));
+        songs.truncate(COMPARED);
+        let mut found: Vec<Heard> = songs
+            .into_iter()
+            .filter_map(|s| {
+                let song = &self.songs[s];
+                let places: Vec<(f32, Vec<usize>)> = groups.iter().map(|g| Self::place(g, song)).collect();
+                // "Holy, holy, holy" says no more than one "holy".
+                let weigh = |id: usize| self.weight(self.vocabulary[id].1.len());
+                let ids: Vec<usize> = places.iter().flat_map(|p| &p.1).map(|i| song.words[*i].id).collect();
+                let different: HashSet<usize> = ids.iter().copied().collect();
+                let all: f32 = ids.iter().map(|id| weigh(*id)).sum();
+                let once: f32 = different.iter().map(|id| weigh(*id)).sum();
+                let evidence = places.iter().map(|p| p.0).sum::<f32>() * once / all.max(0.01);
+                if evidence <= 0.0 || song.parts.is_empty() {
+                    return None;
+                }
+                // Where they are now. A refrain is in every verse, so the
+                // words before it tell which one this is.
+                let now = Self::place(&last, song).1;
+                let hit = song.hit(&now[now.len().saturating_sub(4)..], 0.0);
+                Some(Heard { evidence, hit: SearchHit { score: None, ..hit }, words: different })
+            })
+            .collect();
+        found.sort_by(|a, b| b.evidence.total_cmp(&a.evidence));
+        found.truncate(limit);
+        found
+    }
 }
+
+/// A song that may be the one being sung.
+struct Heard {
+    evidence: f32,
+    /// The different words that fit.
+    words: HashSet<usize>,
+    hit: SearchHit,
+}
+
+/// A song must fit this much better than would any other song by chance.
+/// Measured on eleven sung hymns, a sermon and Bible readings.
+const CLEAR_BY: f32 = 7.0;
+/// And this much by itself; more songs give more chances to be wrong.
+const CLEAR: f32 = 10.0;
 
 /// One more than the highest word number in a group.
 fn vocabulary_size(asked: &[Asked]) -> usize {
@@ -437,15 +494,34 @@ impl ContentStore {
         if text.trim().is_empty() {
             return Ok(Vec::new());
         }
-        let index = {
-            let conn = self.conn.lock();
-            let mut index = self.songs.lock();
-            match &*index {
-                Some(i) => i.clone(),
-                _ => index.insert(std::sync::Arc::new(Index::build(&conn)?)).clone(),
-            }
+        Ok(self.song_index()?.find(text, limit))
+    }
+
+    fn song_index(&self) -> Result<std::sync::Arc<Index>, ContentError> {
+        let conn = self.conn.lock();
+        let mut index = self.songs.lock();
+        Ok(match &*index {
+            Some(i) => i.clone(),
+            _ => index.insert(std::sync::Arc::new(Index::build(&conn)?)).clone(),
+        })
+    }
+
+    /// The song being sung, from the words heard so far, or nothing when that
+    /// is not clear. More than one when the library has it more than once.
+    pub fn hear_songs(&self, text: &str) -> Result<Vec<SearchHit>, ContentError> {
+        let index = self.song_index()?;
+        let found = index.hear(text, 8);
+        let Some(best) = found.first() else { return Ok(Vec::new()) };
+        let same = |h: &&Heard| {
+            h.evidence >= best.evidence * 0.8
+                && h.words.intersection(&best.words).count() * 10 >= best.words.len() * 7
         };
-        Ok(index.find(text, limit))
+        let next = found.iter().find(|h| !same(h)).map_or(0.0, |h| h.evidence);
+        let needed = CLEAR + (index.songs.len() as f32).ln();
+        if best.words.len() < 5 || best.evidence < needed || best.evidence - next < CLEAR_BY {
+            return Ok(Vec::new());
+        }
+        Ok(found.iter().filter(same).take(3).map(|h| h.hit.clone()).collect())
     }
 
     /// Everything the words may be: a hymn number, songs, then verses and the
@@ -595,6 +671,49 @@ mod tests {
         assert!(s.find_songs("onyankopon ye me hwefo", 3).unwrap().is_empty());
         s.import_all(&backup).unwrap();
         assert_eq!(s.find_songs("onyankopon ye me hwefo", 3).unwrap()[0].item_id, "s2");
+    }
+
+    /// The words are what the speech model wrote down from real singing.
+    #[test]
+    fn knows_a_song_from_badly_heard_singing() {
+        let s = store("heard");
+        let heard = |text: &str| -> Vec<(String, String)> {
+            s.hear_songs(text).unwrap().into_iter().map(|h| (h.item_title, h.section_label)).collect()
+        };
+        for (text, title) in [
+            ("Amazing grace, how sweet the sound that says.\nIt are rich like me.\nI once was lost, but now am bound, was blind.", "Amazing Grace"),
+            ("Rock of Ages, clapped for me. Let me hide myself in me.\nLet the water and the blood from thy wounded side which flowed, be of", "Rock of Ages"),
+            ("I'll firm a foundation he saints of the Lord is laid for your faith in his excellent", "How Firm a Foundation"),
+            ("Take away our bento-sitting, how fond, oh, make a be, and a faith.\nWith us it's beginning, said our hearts at liberty.", "Love Divine, All Loves Excelling"),
+        ] {
+            assert_eq!(heard(text).first().map(|h| h.0.as_str()), Some(title), "{text}");
+        }
+        // The part they are singing now, not the one they began with.
+        let later = heard("Nothing in my hand I bring, simply to the cross I cling.\nWhile I draw this fleeting breath, when my eyes shall close in death.");
+        assert_eq!(later[0].0, "Rock of Ages");
+        assert_ne!(later[0].1, heard("Rock of Ages, clapped for me. Let me hide myself in me.")[0].1);
+
+        // The refrain is in every verse; this is the second.
+        let refrain = heard("The like the wanderer.\nThe sun gone down.\nDarkness be over me.\nMy rest are stone.\nYet in my dreams I'd be near a little my God.\nTo be\nHere are my God to\nTo thee.\nMe, error to thee.");
+        assert_eq!(refrain, [("Nearer, My God, to Thee".to_string(), "Verse 2".to_string())]);
+
+        for text in [
+            "",
+            "holy holy holy holy holy holy holy holy",
+            "Thank you. Thank you. Please be seated.",
+            "And so the Lord said to him, go and tell the people that the time has come, and they shall see what I will do for them",
+            "The offering this morning is for the building fund, and the youth meeting is on Friday at six",
+            "For God so loved the world, that he gave his only begotten Son, that whosoever believeth in him should not perish",
+        ] {
+            assert_eq!(heard(text), [], "{text}");
+        }
+
+        // The same song twice in the library: either may be the right one.
+        let mut copy = s.get_item(&s.hear_songs("Rock of Ages, clapped for me. Let me hide myself in me.").unwrap()[0].item_id).unwrap().unwrap();
+        copy.id = "our-rock".into();
+        copy.title = "Rock of Ages (ours)".into();
+        s.insert_item(&copy).unwrap();
+        assert_eq!(heard("Rock of Ages, clapped for me. Let me hide myself in me.").len(), 2);
     }
 
     #[test]

@@ -112,7 +112,7 @@
   </section>
 
   <section>
-    <h2>Scripture heard</h2>
+    <h2>Verses and songs heard</h2>
     <div id="heard"></div>
   </section>
 
@@ -249,14 +249,14 @@ function render() {
 
   $('heard').replaceChildren(...(state.suggestions.length ? state.suggestions.slice(0, 6).map((g) => {
     const box = el('div', 'item'), head = el('div', 'head'), row = el('div', 'row');
-    head.append(el('h3', '', g.label), el('span', 'soft', Math.round(g.confidence * 100) + '% sure'));
+    head.append(el('h3', '', g.label), el('span', 'soft', g.kind === 'song' ? 'Song' : Math.round(g.confidence * 100) + '% sure'));
     row.append(
       button('Show on ' + s.slot, 'primary', () => cmd('respond', { id: g.id, value: true })),
       button('Ignore', '', () => cmd('respond', { id: g.id, value: false })),
     );
     box.append(head, el('p', 'soft', g.preview || ''), row);
     return box;
-  }) : [el('p', 'soft', 'Verses the PC hears will appear here.')]));
+  }) : [el('p', 'soft', 'Verses and songs the PC hears will appear here.')]));
 
   $('phones').replaceChildren(...state.phones.map((p) => {
     const row = el('div', 'item head'), who = el('div');

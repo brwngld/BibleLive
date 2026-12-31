@@ -186,6 +186,20 @@ const FLOOR_MULTIPLIER: f32 = 2.5;
 /// from frame one, never see a quiet moment, and never recover.
 const CALIBRATION_FRAMES: usize = 34;
 
+/// Room noise stays about equally loud (6 % up and down); music does not
+/// (10 % and more for an organ with a choir, 40 % for one voice).
+const MUSIC_VARIES: f32 = 0.10;
+/// About 3 s. Two such stretches in a row must vary, so that a noise that
+/// merely starts or stops is not taken for music.
+const MUSIC_FRAMES: usize = 100;
+
+/// Standard deviation divided by the mean.
+fn variation(levels: &[f32]) -> f32 {
+    let mean = levels.iter().sum::<f32>() / levels.len().max(1) as f32;
+    let var = levels.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / levels.len().max(1) as f32;
+    if mean > 0.0 { var.sqrt() / mean } else { 0.0 }
+}
+
 /// What the segmenter hands the consumer per 30 ms frame.
 #[derive(Debug)]
 pub enum AudioEvent {
@@ -227,6 +241,8 @@ pub struct Segmenter {
     silence_frames: usize,
     speech_frames: usize,
     in_speech: bool,
+    /// Levels since the last speech, to notice music taken for room noise.
+    quiet_levels: Vec<f32>,
 }
 
 impl Segmenter {
@@ -242,7 +258,23 @@ impl Segmenter {
             silence_frames: 0,
             speech_frames: 0,
             in_speech: false,
+            quiet_levels: Vec::new(),
         }
+    }
+
+    /// Listening may start while the church is already singing. The music is
+    /// then learned as the noise of the room, and nothing is ever loud enough.
+    fn is_music(&mut self, level: f32) -> bool {
+        self.quiet_levels.push(level);
+        if self.quiet_levels.len() < 2 * MUSIC_FRAMES {
+            return false;
+        }
+        let (a, b) = self.quiet_levels.split_at(MUSIC_FRAMES);
+        let music = [a, b]
+            .iter()
+            .all(|l| variation(l) >= MUSIC_VARIES && l.iter().sum::<f32>() / l.len() as f32 >= self.threshold);
+        self.quiet_levels.drain(..MUSIC_FRAMES);
+        music
     }
 
     /// Emit a `Partial` snapshot every `frames` frames of ongoing speech
@@ -275,7 +307,14 @@ impl Segmenter {
             return FeedOutcome::Nothing;
         }
 
-        let is_speech = rms >= self.effective_threshold();
+        let mut is_speech = rms >= self.effective_threshold();
+        if is_speech || self.in_speech {
+            self.quiet_levels.clear();
+        } else if self.is_music(rms) {
+            self.noise_floor = 0.0;
+            self.quiet_levels.clear();
+            is_speech = rms >= self.effective_threshold();
+        }
 
         if !self.in_speech && !is_speech {
             // Quiet moment outside speech: keep tracking the room.
@@ -768,6 +807,29 @@ mod tests {
         }
         let seg = seg.expect("speech above floor must produce a segment");
         assert!(seg.len() >= 10 * FRAME, "segment keeps all speech frames");
+    }
+
+    /// Listening that starts in the middle of a song still hears it, but
+    /// steady noise, also one that starts later, stays noise.
+    #[test]
+    fn segmenter_hears_music_that_was_already_playing() {
+        let mut seed = 1u32;
+        let mut frame = |level: f32| -> Vec<f32> {
+            (0..FRAME)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    (seed as f32 / u32::MAX as f32 * 2.0 - 1.0) * level * 1.73
+                })
+                .collect()
+        };
+        let mut heard = |level: &dyn Fn(usize) -> f32| {
+            let mut s = Segmenter::new(0.015);
+            (0..800).any(|i| s.feed(&frame(level(i))) != FeedOutcome::Nothing)
+        };
+        assert!(heard(&|i| 0.12 * (1.0 + 0.2 * (i as f32 / 12.0).sin())), "music");
+        assert!(!heard(&|_| 0.12), "steady noise");
+        assert!(!heard(&|i| if i < 300 { 0.05 } else { 0.1 }), "noise that gets louder");
+        assert!(!heard(&|i| 0.01 * (1.0 + 0.2 * (i as f32 / 12.0).sin())), "faint sounds");
     }
 
     /// Partials: while speech continues, a rolling snapshot is emitted every

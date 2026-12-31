@@ -33,7 +33,7 @@ Windows Firewall.
 
 | PIN | What the phone gets |
 |---|---|
-| **Admin** (6 digits) | A remote control: choose the active display, Previous / Next / Blank, blank all, find a verse or song and show it, show or ignore heard scripture, announcements, and remove phones |
+| **Admin** (6 digits) | A remote control: choose the active display, Previous / Next / Blank, blank all, find a verse or song and show it, show or ignore heard scripture and songs, announcements, and remove phones |
 | **Viewer** (4 digits) | A watch-only copy of the screen, following the active display or one you choose |
 
 Changes on the PC reach phones almost at once. Phones can be removed one at a

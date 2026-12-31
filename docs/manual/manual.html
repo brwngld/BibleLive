@@ -52,7 +52,7 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
 <ul>
   <li><b>Bibles built in:</b> KJV, ASV and WEB in English, plus Asante Twi, Akuapem Twi and Ewe. Two versions can be shown side by side.</li>
   <li><b>Five displays:</b> each can show something different on its own projector or monitor.</li>
-  <li><b>It listens:</b> when someone reads or quotes the English Bible, BibleLive finds the verse and offers to show it.</li>
+  <li><b>It listens:</b> when someone reads or quotes the English Bible, BibleLive finds the verse and offers to show it. It also offers the song that is being sung in English.</li>
   <li><b>Phones:</b> a phone on the same Wi-Fi can be a remote control, or simply follow the screen.</li>
 </ul>
 <p>BibleLive only shows text that is in your library. It never writes scripture itself, and the sound it hears never leaves the PC.</p>
@@ -204,7 +204,7 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
 <p>Press <b>New slides…</b>, give them a title and write the text. <b>Next brings in one line at a time</b> is useful for sermon points. Turn it off to show the whole slide at once.</p>
 <p>Three sets come with the app: Welcome, Announcements and Sermon points. Open one and press <b>Edit slides…</b> to make it yours.</p>
 
-<h1 id="voice"><span>6</span>Listening for scripture</h1>
+<h1 id="voice"><span>6</span>Listening for scripture and songs</h1>
 <p>BibleLive can listen to the preacher and find the verse being read or quoted. By itself it understands <b>English only</b>. Twi can be added over the internet, as explained at the end of this chapter. To show Twi or Ewe as well, use a second Bible version: the display then shows both when an English verse is found.</p>
 <h2>Set up the microphone</h2>
 <ol>
@@ -220,7 +220,7 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
 <table>
   <tr><td>Manual</td><td>Only you change the displays.</td></tr>
   <tr><td>Assisted</td><td>It suggests a verse. You press <b>Show</b> or <b>Ignore</b>. This is the usual choice.</td></tr>
-  <tr><td>Automatic</td><td>It shows verses it is sure about. You have 10 seconds to press <b>Undo</b>.</td></tr>
+  <tr><td>Automatic</td><td>It shows verses it is sure about. You have 10 seconds to press <b>Undo</b>. Songs still wait for you to press <b>Show</b>.</td></tr>
 </table>
 <p>For Automatic, choose a display under <b>Shows on</b>, or set a display to <b>Auto</b> under Displays, Screen. If there is none, you only get suggestions.</p>
 <h2>What it recognises</h2>
@@ -229,6 +229,13 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
   <li><b>A reading or quote:</b> the words themselves, as they are in KJV, ASV or WEB.</li>
 </ul>
 <p>It can mishear, especially with music, echo or a poor microphone. Look at the verse before you show it.</p>
+<h2>Songs being sung</h2>
+<p>While BibleLive listens, it also compares the singing with the songs in your library. After a few lines, usually 10 to 40 seconds, a card marked <b>Song</b> gives the title and the verse it hears. Press <b>Show</b> to put up that verse, or <b>Ignore</b>. <b>A song never shows itself</b>, in any mode.</p>
+<ul>
+  <li>The song must be in the library, in English, with the words that are sung.</li>
+  <li>One clear voice works best, such as the song leader’s microphone from the mixer. Slow songs take longer. A choir with an organ or a band is often not understood.</li>
+  <li>The card moves on with the singing until you decide. After that, the same song is not suggested again until it has been silent for two minutes.</li>
+</ul>
 <h2>If it is slow or makes mistakes</h2>
 <p>Under Settings, <b>Speech model</b>, <b>Tiny</b> is the fastest and <b>Base</b> is more accurate. Both are included. Small and Medium must be downloaded, and need a strong PC.</p>
 <h2>Listening for Twi (optional)</h2>
@@ -321,6 +328,7 @@ figcaption { font-size: 8.6pt; color: #5d5b55; margin-top: 4pt; }
   <tr><td>Next changes the wrong screen</td><td>Next works on the active display. Choose the right one above the preview, or with <kbd>Ctrl+Alt+1</kbd> to <kbd>5</kbd>.</td></tr>
   <tr><td>The microphone hears nothing</td><td>Run the microphone test. Check that the right one is chosen, that it is not muted, and that Windows lets desktop apps use the microphone (Windows Settings, Privacy, Microphone).</td></tr>
   <tr><td>Speech is written down, but no verse is found</td><td>Listening works in English only, unless you turn on Twi in Settings. Say the reference clearly, such as “John chapter three verse sixteen”, or try the Base model.</td></tr>
+  <tr><td>A song is sung, but not suggested</td><td>Check that it is in the library with the same words. Use the song leader’s microphone instead of the whole band. Or type a few words of it in the queue box on Live Service.</td></tr>
   <tr><td>“Twi listening has paused”</td><td>The message says why: no internet, a key that is not accepted, or Google’s limit is reached. English listening continues.</td></tr>
   <tr><td>Automatic only makes suggestions</td><td>Choose a display under <b>Shows on</b>. It must not be on Lock. BibleLive also only suggests when it is less sure.</td></tr>
   <tr><td>A phone cannot open the address</td><td>Check that it is on the same Wi-Fi as the PC and not using mobile data. Some guest networks keep devices apart, so try another one. If BibleLive shows a firewall warning, stop and start phone access and choose <b>Yes</b> when Windows asks.</td></tr>

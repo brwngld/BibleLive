@@ -18,7 +18,7 @@ use std::time::Instant;
 
 const FRAME: usize = 480;
 
-fn read_wav(path: &Path) -> Vec<f32> {
+pub fn read_wav(path: &Path) -> Vec<f32> {
     let b = std::fs::read(path).expect("clip exists");
     let at = b.windows(4).position(|w| w == b"data").expect("data chunk") + 8;
     b[at..]

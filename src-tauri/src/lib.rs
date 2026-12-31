@@ -41,6 +41,8 @@ mod session;
 mod stt;
 #[cfg(test)]
 mod voice_check;
+#[cfg(test)]
+mod song_check;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

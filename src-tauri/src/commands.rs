@@ -1898,6 +1898,7 @@ pub async fn start_listening(
 
     let app_for_level = app.clone();
     let live = Arc::new(Mutex::new(intelligence::LiveMatcher::new()));
+    let songs = Arc::new(Mutex::new(intelligence::SongListener::default()));
     // Last transcript that already triggered a sentence flush this
     // utterance, so a stable tail doesn't re-run verified matching.
     let last_flush = Arc::new(Mutex::new(String::new()));
@@ -1918,6 +1919,7 @@ pub async fn start_listening(
         let store = store_clone.clone();
         let service = service_clone.clone();
         let live = live.clone();
+        let songs = songs.clone();
         let last_flush = last_flush.clone();
         let auto_target = auto_target.clone();
         let busy = partial_busy.clone();
@@ -1966,6 +1968,13 @@ pub async fn start_listening(
                         hit
                     };
                     let mode = service.mode();
+                    // Songs are only suggested, in every mode.
+                    let singing = {
+                        let mut songs = songs.lock();
+                        let cards = songs.observe(&store, &service, &text, is_final, |id| disp.shows_item(id));
+                        cards.into_iter().for_each(|s| emit_suggestion(&app, &service, s));
+                        songs.is_singing()
+                    };
                     if is_final {
                         // Final, pause-verified transcript: full matching.
                         let _ = app.emit("voice-transcript", TranscriptPayload { text: text.clone() });
@@ -2026,7 +2035,9 @@ pub async fn start_listening(
                                 // Reading out a passage that is already up
                                 // must not replace it with one of its verses.
                                 let target = disp.auto_target_slot(&auto_target).filter(|slot| {
-                                    s.kind != "quote" || !disp.passage_shows(*slot, &s.section_key)
+                                    // Many hymns quote the Bible: a line of
+                                    // one must not put a verse over the words.
+                                    s.kind != "quote" || (!singing && !disp.passage_shows(*slot, &s.section_key))
                                 });
                                 if let Some(slot) = target {
                                     let snapshot = disp

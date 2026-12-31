@@ -1,6 +1,9 @@
 import { voiceApi, type Suggestion } from "./api";
 
-/** Heard scripture waiting for a decision, and Undo for what showed itself. */
+const hint = (s: Suggestion) =>
+  s.kind === "song" ? "Song" : s.kind === "online" ? "Heard online" : `${Math.round(s.confidence * 100)}% sure`;
+
+/** Heard scripture and songs waiting for a decision, and Undo for what showed itself. */
 export default function HeardList({
   pending,
   undoable,
@@ -31,7 +34,7 @@ export default function HeardList({
         <article key={s.id} className="heard">
           <h3>
             {s.label}
-            <span className="hint">{s.kind === "online" ? "Heard online" : `${Math.round(s.confidence * 100)}% sure`}</span>
+            <span className="hint">{hint(s)}</span>
           </h3>
           {s.preview && <p>{s.preview}</p>}
           <div className="row">

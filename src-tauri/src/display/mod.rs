@@ -868,6 +868,12 @@ impl DisplayManager {
         !state.blank && c.sections.get(c.index).is_some_and(|s| verses_of(s).iter().any(|k| k == verse))
     }
 
+    /// Whether a display is showing this library item now.
+    pub fn shows_item(&self, item_id: &str) -> bool {
+        let slots = self.slots.lock();
+        slots.iter().any(|s| !s.blank && matches!(&s.content, Some(SlotContent::Sections(c)) if c.item_id == item_id))
+    }
+
     /// Snapshot the paired column so an automatic show can restore it.
     pub fn pair_snapshot(&self, slot: u8) -> Option<SectionedContent> {
         let slots = self.slots.lock();

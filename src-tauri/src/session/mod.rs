@@ -51,7 +51,12 @@ pub struct ServiceState {
     /// The last few decisions and when they were made. Online listening
     /// answers a few seconds late and must not ask about the same verse again.
     decided: Mutex<VecDeque<((String, String), std::time::Instant)>>,
+    /// Songs the operator decided on, and when each was last heard since.
+    songs: Mutex<std::collections::HashMap<String, std::time::Instant>>,
 }
+
+/// After a decision, a song must be silent this long to be suggested again.
+const SONG_OVER: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl ServiceState {
     pub fn new() -> Self {
@@ -62,6 +67,7 @@ impl ServiceState {
             current: Mutex::new(None),
             suppressed: Mutex::new(std::collections::HashSet::new()),
             decided: Mutex::default(),
+            songs: Mutex::default(),
         }
     }
 
@@ -110,6 +116,9 @@ impl ServiceState {
         let key = (s.item_id.clone(), s.section_key.clone());
         let out = s.clone();
         drop(q);
+        if is_song(&out) && status != "pending" {
+            self.songs.lock().insert(out.item_id.clone(), std::time::Instant::now());
+        }
         if status == "shown" || status == "ignored" {
             self.suppressed.lock().insert(key.clone());
             let mut decided = self.decided.lock();
@@ -133,6 +142,13 @@ impl ServiceState {
                 .any(|s| s.status == "pending" && same(&s.item_id, &s.section_key))
     }
 
+    /// This song is being sung, but the operator has already decided on it.
+    pub fn song_is_decided(&self, item_id: &str) -> bool {
+        let mut songs = self.songs.lock();
+        songs.retain(|_, heard| heard.elapsed() < SONG_OVER);
+        songs.get_mut(item_id).map(|heard| *heard = std::time::Instant::now()).is_some()
+    }
+
     /// A new utterance begins: verses decided on during the previous one
     /// become suggestible again (the preacher may return to them later).
     pub fn clear_utterance_suppressions(&self) {
@@ -153,8 +169,10 @@ impl ServiceState {
         }
         let mut q = self.suggestions.lock();
         if let Some(existing) = q.iter_mut().rev().find(|e| {
-            e.status == "pending" && e.item_id == s.item_id && e.section_key == s.section_key
+            // A song has one card, which follows the singing from part to part.
+            e.status == "pending" && e.item_id == s.item_id && (e.section_key == s.section_key || is_song(e))
         }) {
+            existing.section_key = s.section_key.clone();
             existing.kind = s.kind.clone();
             existing.label = s.label.clone();
             existing.confidence = s.confidence;
@@ -186,6 +204,10 @@ impl ServiceState {
         s.status = status.to_string();
         Some(s.clone())
     }
+}
+
+fn is_song(s: &Suggestion) -> bool {
+    s.kind == "song"
 }
 
 #[cfg(test)]

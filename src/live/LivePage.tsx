@@ -386,8 +386,8 @@ export default function LivePage() {
                 {pending.length === 0 && heard.undoable.length === 0 && (
                   <p className="hint">
                     {listening
-                      ? "Listening. Scripture that is read or quoted will appear here."
-                      : "Press Listen to catch scripture as it is read."}
+                      ? "Listening. Scripture that is read and songs that are sung will appear here."
+                      : "Press Listen to catch scripture as it is read and songs as they are sung."}
                   </p>
                 )}
 

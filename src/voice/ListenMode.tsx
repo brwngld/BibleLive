@@ -6,7 +6,7 @@ type Run = (fn: () => Promise<unknown>) => Promise<void>;
 const MODES = [
   ["manual", "Manual", "Only you change the displays."],
   ["assisted", "Assisted", "Suggests what it hears; you choose what to show."],
-  ["automatic", "Automatic", "Shows sure matches by itself, with a moment to undo."],
+  ["automatic", "Automatic", "Shows sure verses by itself, with a moment to undo. Songs wait for you."],
 ] as const;
 
 /** Which display Automatic mode uses. */

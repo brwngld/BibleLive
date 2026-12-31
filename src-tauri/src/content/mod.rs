@@ -525,9 +525,10 @@ impl ContentStore {
     }
 
     /// FTS search with a raw (already-quoted) FTS5 query, e.g. exact phrases
-    /// used by quote matching.
+    /// used by quote matching. Only the English Bible: a line of a hymn is no
+    /// quote, and must not show itself as one. See `hear_songs` for those.
     pub fn search_phrase(&self, fts_query: &str, limit: i64) -> Result<Vec<SearchHit>, ContentError> {
-        self.search_where(fts_query, "AND (ci.item_type != 'bible' OR ci.language = 'en')", limit)
+        self.search_where(fts_query, "AND ci.item_type = 'bible' AND ci.language = 'en'", limit)
     }
 
     /// How much a phrase says about where it comes from: rare words weigh

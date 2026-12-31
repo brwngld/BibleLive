@@ -12,6 +12,7 @@ use crate::session::ServiceState;
 use regex::Regex;
 use serde::Serialize;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 // ---- Canonical books and aliases ------------------------------------------
 
@@ -772,13 +773,100 @@ impl LiveMatcher {
     }
 }
 
+// ---- Songs ---------------------------------------------------------------------
+
+/// Finds the song being sung. A line heard badly says little, so the last few
+/// are looked up together. What it finds is only ever suggested.
+#[derive(Default)]
+pub struct SongListener {
+    lines: std::collections::VecDeque<(Instant, String)>,
+    heard: Option<Instant>,
+}
+
+/// Lines are looked up with those before them, up to this long ago.
+const SONG_MEMORY: Duration = Duration::from_secs(60);
+/// and about this many words: many short lines of a slow hymn, but
+/// only one breath of a sermon.
+const SONG_WORDS: usize = 45;
+/// A card for a song nobody sings any more is taken away.
+const SONG_CARD_KEPT: Duration = Duration::from_secs(180);
+
+impl SongListener {
+    /// Take in what was heard. Returns the cards that are new or changed.
+    /// `on_screen` tells whether a library item is being shown already.
+    pub fn observe(
+        &mut self,
+        store: &ContentStore,
+        service: &ServiceState,
+        text: &str,
+        is_final: bool,
+        on_screen: impl Fn(&str) -> bool,
+    ) -> Vec<Suggestion> {
+        self.lines.retain(|(at, _)| at.elapsed() < SONG_MEMORY);
+        let count = |l: &str| l.split_whitespace().count();
+        while self.lines.iter().map(|(_, l)| count(l)).sum::<usize>() + count(text) > SONG_WORDS
+            && self.lines.pop_front().is_some()
+        {}
+        let mut words: String = self.lines.iter().map(|(_, l)| format!("{l}\n")).collect();
+        words.push_str(text);
+        if is_final {
+            self.lines.push_back((Instant::now(), text.to_string()));
+        }
+        let songs = store.hear_songs(&words).unwrap_or_else(|e| {
+            eprintln!("song suggestions: {e}");
+            Vec::new()
+        });
+
+        let mut out = Vec::new();
+        let mut keep: Vec<&str> = Vec::new();
+        for hit in &songs {
+            self.heard = Some(Instant::now());
+            // The words of the second line of a verse still mean this song.
+            if service.song_is_decided(&hit.item_id) || on_screen(&hit.item_id) {
+                continue;
+            }
+            keep.push(&hit.item_id);
+            let before = service.pending_suggestions().into_iter().find(|s| s.item_id == hit.item_id);
+            if before.is_some_and(|s| s.section_key == hit.section_key) {
+                continue; // the card says so already
+            }
+            out.extend(service.upsert_suggestion(Suggestion {
+                id: new_id(),
+                kind: "song".into(),
+                label: hit.item_title.clone(),
+                item_id: hit.item_id.clone(),
+                section_key: hit.section_key.clone(),
+                show_key: hit.section_key.clone(),
+                confidence: 0.0,
+                status: "pending".into(),
+                preview: format!("{}: {}", hit.section_label, section_preview(store, &hit.item_id, &hit.section_key)),
+            }));
+        }
+        // They have moved on to another song, or stopped singing.
+        let over = self.heard.is_some_and(|at| at.elapsed() > SONG_CARD_KEPT);
+        if !songs.is_empty() || over {
+            for s in service.pending_suggestions() {
+                if s.kind == "song" && !keep.contains(&s.item_id.as_str()) {
+                    out.extend(service.set_suggestion_status(&s.id, "ignored"));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a song was heard a moment ago.
+    pub fn is_singing(&self) -> bool {
+        self.heard.is_some_and(|at| at.elapsed() < Duration::from_secs(20))
+    }
+}
+
 // ---- Suggestions -------------------------------------------------------------
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestion {
     pub id: String,
-    pub kind: String, // "reference" | "quote" | "online"
+    pub kind: String, // "reference" | "quote" | "online" | "song"
     pub label: String,
     pub item_id: String,
     pub section_key: String,
@@ -786,6 +874,7 @@ pub struct Suggestion {
     /// ("john.3.16-18"). Matching goes by `section_key`, so reading out the
     /// first verse of a range is not taken for something new.
     pub show_key: String,
+    /// 0 to 1, or 0 for a song: how well it fits is no measure of how sure it is.
     pub confidence: f32,
     pub status: String, // "pending" | "shown" | "ignored"
     /// The actual text that would be projected, so the operator can verify
@@ -1181,6 +1270,38 @@ mod tests {
     }
 
     /// Heard in a real sermon: ordinary words that happen to be in a verse.
+    #[test]
+    fn a_hymn_is_no_quote_but_a_suggested_song() {
+        let store = test_store();
+        let sung = "In every condition, in sickness, in health, in poverty's vale or abounding in wealth";
+        assert!(match_quote(store, sung).is_none());
+        assert!(match_quote_candidates(store, sung, 3).is_empty());
+
+        let (service, mut songs) = (ServiceState::new(), SongListener::default());
+        let cards = songs.observe(store, &service, sung, true, |_| false);
+        assert_eq!(cards.len(), 1);
+        assert_eq!((cards[0].kind.as_str(), cards[0].label.as_str()), ("song", "How Firm a Foundation"));
+        assert!(songs.is_singing());
+        // The same card follows the singing.
+        let next = songs.observe(store, &service, "Fear not, I am with thee, O be not dismayed, for I am thy God and will still give thee aid", true, |_| false);
+        assert_eq!((next[0].id.as_str(), next.len()), (cards[0].id.as_str(), 1));
+        assert_ne!(next[0].section_key, cards[0].section_key);
+        assert_eq!(service.pending_suggestions().len(), 1);
+        // Once decided on, it is left alone while they go on singing.
+        service.resolve_suggestion(&cards[0].id, "ignored");
+        assert!(songs.observe(store, &service, sung, true, |_| false).is_empty());
+
+        // On a display already: no card. Another song takes the card's place.
+        let (service, mut songs) = (ServiceState::new(), SongListener::default());
+        assert!(songs.observe(store, &service, sung, true, |_| true).is_empty());
+        songs.observe(store, &service, sung, true, |_| false);
+        songs.lines.clear();
+        let other = songs.observe(store, &service, "Rock of Ages, cleft for me, let me hide myself in thee", true, |_| false);
+        let status = |title: &str| other.iter().find(|s| s.label == title).map(|s| s.status.clone());
+        assert_eq!(status("Rock of Ages").as_deref(), Some("pending"));
+        assert_eq!(status("How Firm a Foundation").as_deref(), Some("ignored"));
+    }
+
     #[test]
     fn everyday_words_are_not_quotes() {
         let found = |text: &str| match_quote(test_store(), text).map(|(h, c)| (h.section_key, c));
