@@ -16,6 +16,7 @@ import {
   type OnlineStatus,
   type VoiceConfig,
 } from "../voice/api";
+import ObsLink from "./ObsLink";
 import "./settings.css";
 
 const SECTIONS = [
@@ -105,6 +106,7 @@ export default function SettingsPage({
               >
                 <button onClick={() => onAction({ kind: "go", tab: "displays" })}>Open Displays</button>
               </Setting>
+              <ObsLink run={run} />
             </>
           )}
           {section === "library" && (

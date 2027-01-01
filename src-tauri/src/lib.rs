@@ -139,6 +139,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(online::Online::load(&content::data_dir())))
         .manage(std::sync::Arc::new(commands::AutoShowUndo::default()))
         .manage(companion::CompanionHandle::default())
+        .manage(companion::obs::ObsLink::default())
         .manage(display::DisplayManager::new())
         .setup(|app| {
             use tauri::Manager;
@@ -154,6 +155,7 @@ pub fn run() {
                 mgr.load_auto_advance(&store);
                 mgr.load_lyric_lines(&store);
                 mgr.load_follows(&store);
+                companion::obs::load(app.handle(), &store);
             }
 
             // Whisper models carried inside the installer: resolve them from
@@ -335,6 +337,8 @@ pub fn run() {
             commands::set_slot_follow,
             commands::set_slot_auto_advance,
             commands::set_slot_lyric_lines,
+            commands::obs_status,
+            commands::obs_set,
             commands::start_companion,
             commands::stop_companion,
             commands::companion_status,

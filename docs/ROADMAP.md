@@ -119,6 +119,9 @@ are designed-in (schemas, command bus) but shipped later.
 - [ ] Further roles (Operator/Presenter) + private content access control
 - [x] One display can show the same as another ("Same as display N")
 - [x] Speaker’s view of a display: current text, what comes next, clock
+- [x] Link for OBS on the same PC: verses and songs over the camera picture
+- [ ] OBS on another PC
+- [ ] Recording the sermon’s sound, with the log to find places in it
 - [x] Search from the admin’s phone and show the result
 - [ ] Android app (phones use the browser page until then)
 - [x] **Phone companion v1 (remote control)**: browser-first — the desktop

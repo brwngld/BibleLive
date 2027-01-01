@@ -1034,6 +1034,28 @@ pub async fn set_slot_scripture(
     .await
 }
 
+// ---- OBS link ---------------------------------------------------------------
+
+#[tauri::command]
+pub fn obs_status(link: State<'_, crate::companion::obs::ObsLink>) -> crate::companion::obs::ObsStatus {
+    link.status()
+}
+
+#[tauri::command]
+pub async fn obs_set(
+    app: tauri::AppHandle,
+    settings: crate::companion::obs::ObsSettings,
+) -> Result<crate::companion::obs::ObsStatus, String> {
+    // Off the main thread: it may wait a moment for its port.
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let store = app.state::<ContentStore>();
+        crate::companion::obs::set(&app, store.inner(), settings)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ---- Phone companion -------------------------------------------------------
 
 /// Off the main thread: the first start waits for a Windows firewall prompt.

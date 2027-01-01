@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>BibleLive for OBS</title>
+<link rel="stylesheet" href="/fonts.css">
+<style>
+  * { box-sizing: border-box; }
+  /* Nothing behind the words: the camera shows through. */
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.25s; }
+  #stage.on { opacity: 1; }
+  #box { position: relative; width: 88vw; line-height: 1.3; overflow-wrap: break-word; }
+  #back { position: absolute; inset: 0; z-index: -1; border-radius: 1.2vh; opacity: 0.8; }
+  .bottom { align-items: flex-end !important; padding-bottom: 5vh; }
+  .bottom #box { padding: 2.2vh 2.6vw; }
+  .full #back { display: none; }
+  #words.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5em 4vw; }
+  .label { font-size: 0.6em; opacity: 0.85; margin-top: 0.4em; }
+  .pair .main { grid-column: 1 / -1; margin-top: 0; }
+  .credit { font-size: max(0.36em, 1.5vh); line-height: 1.35; opacity: 0.8; margin-top: 0.6em; }
+  #picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  [hidden] { display: none !important; }
+  sup { position: relative; top: -0.6em; margin-right: 0.25em; font-size: 0.5em; line-height: 0; vertical-align: baseline; opacity: 0.75; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="picture" alt="" hidden>
+  <div id="box"><div id="back"></div><div id="words"></div></div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let view = null, version = '', shown = '', changing;
+
+function add(parent, cls, text) {
+  const d = parent.appendChild(document.createElement('div'));
+  if (cls) d.className = cls;
+  d.textContent = text || '\u00a0';
+}
+
+// Verse numbers only when several verses are shown together.
+function addVerses(parent, lines, verses) {
+  const d = parent.appendChild(document.createElement('div'));
+  lines.forEach((l, i) => {
+    if (i) d.append(' ');
+    if (verses?.[i]) d.appendChild(document.createElement('sup')).textContent = verses[i];
+    d.append(l);
+  });
+}
+
+function draw() {
+  const v = view, words = $('words'), st = v.style || {};
+  $('stage').className = v.layout === 'full' ? 'full' : 'bottom';
+  const isImage = v.kind === 'image' && v.image;
+  $('picture').hidden = !isImage;
+  $('box').hidden = isImage;
+  if (isImage) { $('picture').src = v.image; return; }
+  $('picture').removeAttribute('src');
+  $('back').style.background = st.bgColor;
+  words.textContent = '';
+  words.className = v.pair ? 'pair' : '';
+  words.style.fontFamily = st.fontFamily;
+  words.style.color = st.textColor;
+  words.style.textAlign = st.align;
+  // Over a camera the words need an edge of the colour they are made for.
+  words.style.textShadow = v.layout === 'full'
+    ? `0 0 0.06em ${st.bgColor}, 0 0 0.12em ${st.bgColor}, 0 0.05em 0.4em ${st.bgColor}` : 'none';
+  if (v.pair) {
+    for (const { lines, verses, version } of [v, v.pair]) {
+      const col = words.appendChild(document.createElement('div'));
+      addVerses(col, lines, verses);
+      add(col, 'label', version);
+    }
+    add(words, 'label main', v.label);
+  } else if (v.kind === 'scripture') {
+    addVerses(words, v.lines, v.verses);
+    add(words, 'label', v.label);
+  } else {
+    v.lines.forEach((l) => add(words, '', l));
+    const label = v.kind === 'lyrics' ? [v.title, v.label].filter(Boolean).join(' · ') : v.label;
+    if (label) add(words, 'label', label);
+    if (v.credit) add(words, 'credit', v.credit);
+  }
+  fit();
+}
+
+// The strip keeps to the bottom third while its words stay easy to read; a
+// very long text may then take more room, and only after that gets smaller.
+function fit() {
+  if (!view || $('box').hidden) return;
+  const words = $('words'), full = view.layout === 'full';
+  const scale = (view.style?.fontSize ?? 6.5) / 6.5;
+  let size = innerHeight * (!full ? 0.055 : view.kind === 'lyrics' ? 0.08 : 0.11) * scale;
+  const readable = innerHeight * 0.036;
+  const tooBig = () => {
+    const room = full || size <= readable ? 0.9 : 0.34;
+    return $('box').offsetHeight > innerHeight * room || words.scrollWidth > words.clientWidth + 1;
+  };
+  words.style.fontSize = size + 'px';
+  for (let i = 0; i < 80 && size > 8 && tooBig(); i++) {
+    size *= 0.95;
+    words.style.fontSize = size + 'px';
+  }
+}
+addEventListener('resize', fit);
+document.fonts?.addEventListener?.('loadingdone', fit);
+
+// Fade the old words out and the new ones in.
+function render(v) {
+  view = v;
+  const nothing = v.blank || v.kind === 'video' || v.kind === 'blank' || (v.kind !== 'image' && !v.lines?.some((l) => l.trim()));
+  const sig = nothing ? '' : JSON.stringify([v.kind, v.title, v.label, v.lines, v.pair, v.image, v.layout]);
+  const same = sig === shown, was = shown;
+  shown = sig;
+  clearTimeout(changing);
+  const show = () => { draw(); $('stage').classList.add('on'); };
+  if (nothing) $('stage').classList.remove('on');
+  else if (same) show();
+  else {
+    $('stage').classList.remove('on');
+    changing = setTimeout(show, was ? 250 : 0);
+  }
+}
+
+// The PC holds each request until something changes, so updates arrive at once.
+let lost = 0;
+async function watch() {
+  const stop = new AbortController();
+  const tooLong = setTimeout(() => stop.abort(), 15000);
+  let wait = 0;
+  try {
+    const res = await fetch('/view?seen=' + version, { signal: stop.signal });
+    if (res.status === 200) {
+      const data = await res.json();
+      version = res.headers.get('X-Version');
+      render(data);
+    } else if (res.status !== 204) throw new Error(res.status);
+    lost = 0;
+  } catch {
+    version = '';
+    wait = 1000;
+    // BibleLive was closed: do not leave an old verse on the stream.
+    if (++lost === 3) render({ blank: true });
+  }
+  clearTimeout(tooLong);
+  setTimeout(watch, wait);
+}
+watch();
+</script>
+</body>
+</html>

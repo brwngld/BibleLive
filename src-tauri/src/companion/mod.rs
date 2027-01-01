@@ -7,6 +7,7 @@
 //! full-screen, watch-only copy of what is being displayed. See `access`.
 
 mod access;
+pub mod obs;
 pub mod search;
 
 use crate::commands::{self, NotifyPayload};
@@ -463,7 +464,7 @@ fn answer_waiting(app: &AppHandle, server: &Server) {
                 let p = &held[i];
                 let allowed = handle.access.lock().role_of(&p.token) == Some(p.role);
                 let page = pages.entry(p.path).or_insert_with(|| {
-                    let json = if p.path == "/state" { snapshot(app, &handle) } else { viewer_snapshot(app, &handle) };
+                    let json = if p.path == "/state" { snapshot(app, &handle) } else { phone_snapshot(app, &handle) };
                     let version = version_of(&json);
                     (json, version)
                 });
@@ -566,10 +567,12 @@ fn handle_request(mut request: tiny_http::Request, app: &AppHandle, waiting: &Wa
         // Everything below needs a signed-in phone.
         (_, _, None) => respond_json(request, 403, err("signed out")),
         (Get, "/view", Some(role)) => {
-            state_or_wait(request, waiting, viewer_snapshot(app, &handle), "/view", role, token)
+            state_or_wait(request, waiting, phone_snapshot(app, &handle), "/view", role, token)
         }
-        (Get, "/img/content", Some(_)) => respond_image(request, app, &handle, false),
-        (Get, "/img/bg", Some(_)) => respond_image(request, app, &handle, true),
+        (Get, "/img/content" | "/img/bg", Some(_)) => {
+            let slot = viewed_slot(app, handle.view_slot.load(Ordering::Relaxed));
+            respond_image(request, app, slot, path == "/img/bg")
+        }
         (Get, "/fonts.css", Some(_)) => {
             // The app's own list. Phones show the words in another font until
             // the right one has arrived, instead of showing nothing.
@@ -589,14 +592,17 @@ fn handle_request(mut request: tiny_http::Request, app: &AppHandle, waiting: &Wa
     }
 }
 
-/// What the display chosen for viewers is showing right now.
-fn viewed_content(app: &AppHandle, handle: &CompanionHandle) -> display::SlotContentEvent {
-    let mgr = app.state::<DisplayManager>();
-    let slot = match handle.view_slot.load(Ordering::Relaxed) {
-        0 => mgr.active_display(),
+/// The display meant by a choice: itself, or for 0 the active one.
+fn viewed_slot(app: &AppHandle, choice: u8) -> u8 {
+    match choice {
+        0 => app.state::<DisplayManager>().active_display(),
         n => n,
-    };
-    let view = mgr.slots().swap_remove(slot.clamp(1, 5) as usize - 1);
+    }
+}
+
+/// What a display is showing right now.
+fn viewed_content(app: &AppHandle, slot: u8) -> display::SlotContentEvent {
+    let view = app.state::<DisplayManager>().slots().swap_remove(slot.clamp(1, 5) as usize - 1);
     let mut content = view.content;
     content.blank |= view.blank || content.kind == "blank";
     content
@@ -609,11 +615,10 @@ fn image_url(kind: &str, path: &str) -> String {
 
 /// The viewer's copy of the screen. File paths on this PC are never sent, and
 /// a blanked display sends no text at all.
-fn viewer_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
-    let c = viewed_content(app, handle);
-    let notice = handle.notice_for(c.slot);
+fn viewer_snapshot(app: &AppHandle, slot: u8, notice: Option<String>) -> serde_json::Value {
+    let c = viewed_content(app, slot);
     if c.blank {
-        return serde_json::json!({ "ok": true, "blank": true, "notice": notice }).to_string();
+        return serde_json::json!({ "ok": true, "blank": true, "notice": notice });
     }
     serde_json::json!({
         "ok": true,
@@ -638,11 +643,15 @@ fn viewer_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
             "textShadow": c.style.text_shadow,
         },
     })
-    .to_string()
 }
 
-fn respond_image(request: tiny_http::Request, app: &AppHandle, handle: &CompanionHandle, bg: bool) {
-    let c = viewed_content(app, handle);
+fn phone_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
+    let slot = viewed_slot(app, handle.view_slot.load(Ordering::Relaxed));
+    viewer_snapshot(app, slot, handle.notice_for(slot)).to_string()
+}
+
+fn respond_image(request: tiny_http::Request, app: &AppHandle, slot: u8, bg: bool) {
+    let c = viewed_content(app, slot);
     let path = if c.blank {
         None
     } else if bg {
