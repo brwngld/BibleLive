@@ -12,6 +12,7 @@
 //! running and the slot re-attaches when the output is reopened.
 
 use crate::content::model::LabeledSection;
+use crate::content::quotes::without_lone_quotes;
 use crate::content::ContentStore;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -146,6 +147,8 @@ pub struct SectionedContent {
     /// A line of the group on screen, when lyrics are shown a few lines at a
     /// time (`SlotState::lyric_lines`).
     line: usize,
+    /// Writer, owner and licence, for a song that is not free to use.
+    credit: Option<String>,
 }
 
 /// Divide a part of `len` lines into groups of at most `at_once` (0 = all
@@ -172,11 +175,11 @@ fn part_key(key: &str) -> &str {
 
 impl SectionedContent {
     pub fn new(item_id: String, kind: RenderKind, title: String, sections: Vec<LabeledSection>) -> Self {
-        Self { item_id, kind, title, sections, index: 0, reveal: usize::MAX, line: 0 }
+        Self { item_id, kind, title, sections, index: 0, reveal: usize::MAX, line: 0, credit: None }
     }
 
     pub fn with_index(item_id: String, kind: RenderKind, title: String, sections: Vec<LabeledSection>, index: usize) -> Self {
-        Self { item_id, kind, title, sections, index, reveal: usize::MAX, line: 0 }
+        Self { item_id, kind, title, sections, index, reveal: usize::MAX, line: 0, credit: None }
     }
 
     /// Slides start showing only the first line of the section.
@@ -185,10 +188,21 @@ impl SectionedContent {
         self
     }
 
+    pub fn credited(mut self, credit: Option<String>) -> Self {
+        self.credit = credit;
+        self
+    }
+
     pub fn current_key(&self) -> Option<&str> {
         self.sections
             .get(self.index.min(self.sections.len().saturating_sub(1)))
             .map(|s| s.key.as_str())
+    }
+
+    /// A verse is shown without quotation marks that only make sense beside
+    /// the verses around it.
+    fn as_shown(&self, lines: &[String]) -> Vec<String> {
+        if self.kind == RenderKind::Scripture { without_lone_quotes(lines) } else { lines.to_vec() }
     }
 
     /// The line groups of a section and which of them holds `line`.
@@ -247,6 +261,9 @@ pub struct SlotContentEvent {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub verses: Vec<String>,
     pub page: Option<String>, // "2 of 31"
+    /// The small copyright line under a song.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credit: Option<String>,
     pub image_path: Option<String>,
     pub video_path: Option<String>,
     pub blank: bool,
@@ -447,7 +464,7 @@ fn next_part(state: &SlotState) -> Option<NextPart> {
     let (_, to) = c.groups(c.index + 1, at_once).0[0];
     Some(NextPart {
         label: next.label.clone(),
-        lines: next.lines[..to].to_vec(),
+        lines: c.as_shown(&next.lines[..to]),
         verses: next.verses.clone(),
     })
 }
@@ -461,6 +478,7 @@ fn empty_event(slot: u8) -> SlotContentEvent {
         lines: Vec::new(),
         verses: Vec::new(),
         page: None,
+        credit: None,
         image_path: None,
         video_path: None,
         blank: true,
@@ -499,6 +517,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
             lines: Vec::new(),
             verses: Vec::new(),
             page: None,
+            credit: None,
             image_path: image_path.clone(),
             video_path: video_path.clone(),
             blank: false,
@@ -541,9 +560,10 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                 kind: format!("{:?}", c.kind).to_lowercase(),
                 title: c.title.clone(),
                 label: sec.label.clone(),
-                lines: shown.to_vec(),
+                lines: c.as_shown(shown),
                 verses: sec.verses.clone(),
                 page: Some(page),
+                credit: c.credit.clone(),
                 image_path: None,
                 video_path: None,
                 blank: false,
@@ -558,7 +578,7 @@ fn content_event(slot: u8, state: &SlotState) -> SlotContentEvent {
                     ev.pair = Some(PairEvent {
                         version: version_tag(&pair.title).unwrap_or_default(),
                         label: psec.label.clone(),
-                        lines: psec.lines.clone(),
+                        lines: pair.as_shown(&psec.lines),
                         verses: psec.verses.clone(),
                     });
                     ev.version = version_tag(&c.title);

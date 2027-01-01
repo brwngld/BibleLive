@@ -123,7 +123,10 @@ export default function ImportDialog({
           </label>
         </div>
         {(license === "copyrighted" || license === "unknown") && (
-          <p className="hint">With this licence the item is marked private and cannot be shared.</p>
+          <p className="hint">
+            With this licence the item is marked private and cannot be shared. For a song, the writer
+            and copyright line are filled in if the words or file have them.
+          </p>
         )}
 
         {error && <div className="error">{error}</div>}

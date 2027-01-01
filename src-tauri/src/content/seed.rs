@@ -17,7 +17,7 @@ pub struct Bible {
     license: &'static str,
     /// The publisher's notice, where the licence asks for one.
     credit: Option<&'static str>,
-    file: &'static str,
+    pub(crate) file: &'static str,
 }
 
 macro_rules! bundled {

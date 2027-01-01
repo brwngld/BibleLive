@@ -6,7 +6,9 @@
 //! in `content_items`; searchable sections live in `search_index` and the
 //! `search_fts` index.
 
+pub mod credits;
 pub mod import;
+pub mod quotes;
 pub mod lyrics;
 pub mod model;
 pub mod seed;

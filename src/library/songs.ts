@@ -19,6 +19,10 @@ export const hymnalsOf = (item: ContentItem) => (item.metadata.hymnals as Hymnal
 export const writerOf = (item: ContentItem) =>
   String(item.metadata.author ?? (item.metadata.authors as string[] | undefined)?.join(", ") ?? "");
 
+/** Year and owner, and the song's number in the CCLI catalogue. */
+export const copyrightOf = (item: ContentItem) => String(item.metadata.copyright ?? "");
+export const ccliOf = (item: ContentItem) => String(item.metadata.ccli ?? "");
+
 export function orderOf(item: ContentItem): number[] {
   const count = item.body.sections?.length ?? 0;
   const order = ((item.body.order as number[] | undefined) ?? []).filter((n) => n >= 0 && n < count);

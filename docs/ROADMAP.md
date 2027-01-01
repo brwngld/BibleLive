@@ -130,6 +130,8 @@ are designed-in (schemas, command bus) but shipped later.
 - [x] Passage auto-advance (per-display Off/5/10/15/30 s, stops at end/blank)
 - [ ] Partial-quote matching
 - [x] Songs found by nearly the right words, typed or pasted
+- [x] Writer, copyright and CCLI details per song, read from imports, with
+      the church's licence, as a small line under songs that are not free
 - [x] Songs suggested from singing (English); the operator always confirms
 - [ ] Songs from a choir with organ or a band (the speech models cannot
       read them), and from singing in Twi

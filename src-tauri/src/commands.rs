@@ -1,4 +1,4 @@
-use crate::content::import;
+use crate::content::{credits, import};
 use crate::content::model::{
     join_verses, verse_keys, verse_pages, ContentItem, ContentSummary, ItemType, LabeledSection, SearchHit,
 };
@@ -452,10 +452,14 @@ fn default_license() -> String {
     "unknown".to_string()
 }
 
-/// Pasted words, divided into the parts of a song and their order.
+/// Pasted words, divided into the parts of a song and their order, with the
+/// writer and copyright details found among them.
 #[tauri::command]
 pub fn split_song_text(text: String) -> serde_json::Value {
-    import::song_body(import::song_from_text(&text))
+    let (words, credits) = credits::take_credits(&text);
+    let mut song = import::song_body(import::song_from_text(&words));
+    song["credits"] = serde_json::json!(credits);
+    song
 }
 
 #[tauri::command]
@@ -919,7 +923,9 @@ pub(crate) async fn show_item(
     // line by line; songs/hymns render lyric-style (listed lines).
     let is_slide = item.as_ref().map(|i| i.item_type) == Some(ItemType::Slide);
     let render_kind = if is_slide { RenderKind::Slide } else { RenderKind::Lyrics };
-    let content = SectionedContent::with_index(item_id.into(), render_kind, title.clone(), sections, index);
+    let church = store.get_setting(credits::CHURCH_LICENCE).ok().flatten().unwrap_or_default();
+    let content = SectionedContent::with_index(item_id.into(), render_kind, title.clone(), sections, index)
+        .credited(item.as_ref().and_then(|i| credits::credit_line(i, &church)));
     mgr.set_sections(
         slot,
         if is_slide && slide_reveals(item.as_ref()) {
@@ -1652,6 +1658,28 @@ fn normalize_auto_target(v: &str) -> String {
         "1" | "2" | "3" | "4" | "5" => v.trim().to_string(),
         _ => "auto".to_string(),
     }
+}
+
+/// The church's own song licence, shown with songs that belong to someone.
+#[tauri::command]
+pub async fn get_church_licence(store: State<'_, ContentStore>) -> Result<String, String> {
+    let s = store.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || s.get_setting(credits::CHURCH_LICENCE))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(Option::unwrap_or_default)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_church_licence(store: State<'_, ContentStore>, licence: String) -> Result<String, String> {
+    let s = store.inner().clone();
+    let licence = credits::church_licence(&licence);
+    tauri::async_runtime::spawn_blocking(move || {
+        s.set_setting(credits::CHURCH_LICENCE, &licence).map(|_| licence).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

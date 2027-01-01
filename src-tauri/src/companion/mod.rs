@@ -622,6 +622,7 @@ fn viewer_snapshot(app: &AppHandle, handle: &CompanionHandle) -> String {
         "kind": c.kind,
         "title": c.title,
         "label": c.label,
+        "credit": c.credit,
         "lines": c.lines,
         "verses": c.verses,
         "version": c.version,

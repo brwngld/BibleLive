@@ -107,7 +107,12 @@ export default function SettingsPage({
               </Setting>
             </>
           )}
-          {section === "library" && <Reader />}
+          {section === "library" && (
+            <>
+              <ChurchLicence run={run} />
+              <Reader />
+            </>
+          )}
           {section === "data" && (
             <>
               <Setting
@@ -448,6 +453,43 @@ function MicTest({ run }: { run: Run }) {
   );
 }
 
+/** Kept once for the church and shown with every song that needs it. */
+function ChurchLicence({ run }: { run: Run }) {
+  const [saved, setSaved] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  const show = (v: string) => {
+    setSaved(v);
+    setTyped(v);
+  };
+  useEffect(() => {
+    run(async () => show(await invoke<string>("get_church_licence")));
+  }, [run]);
+  if (saved === null) return null;
+  return (
+    <Setting
+      name="Church song licence"
+      hint="Your church's licence to show songs, such as its CCLI licence number. It is added to the small line under copyrighted songs, from the next time a song is shown. Leave it empty if you have none."
+    >
+      <form
+        className="setting-control"
+        onSubmit={(e) => {
+          e.preventDefault();
+          run(async () => show(await invoke<string>("set_church_licence", { licence: typed })));
+        }}
+      >
+        <input
+          aria-label="Church song licence"
+          placeholder="CCLI Licence 1234567"
+          maxLength={80}
+          value={typed}
+          onChange={(e) => setTyped(e.currentTarget.value)}
+        />
+        <button disabled={typed.trim() === saved}>Save</button>
+      </form>
+    </Setting>
+  );
+}
+
 function Reader() {
   const [animation, setAnimation] = useState(readerAnimation);
   return (
@@ -492,7 +534,7 @@ function About({ run, onAction }: { run: Run; onAction: (a: MenuAction) => void 
       </Setting>
       <Setting
         name="Bibles"
-        hint="KJV, ASV and WEB are in the public domain. Asante Twi and Akuapem Twi: © 1996, 2020 Biblica, Inc. Ewe: © 1988, 2006, 2020 Biblica, Inc. The Twi and Ewe Bibles are used under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), with headings and notes left out. The originals are free at www.biblica.com and open.bible."
+        hint="KJV, ASV and WEB are in the public domain. Asante Twi and Akuapem Twi: © 1996, 2020 Biblica, Inc. Ewe: © 1988, 2006, 2020 Biblica, Inc. The Twi and Ewe Bibles are used under CC BY-SA 4.0 (creativecommons.org/licenses/by-sa/4.0), with headings and notes left out, and quotation marks without a partner hidden on screen. The originals are free at www.biblica.com and open.bible."
       />
       <Setting
         name="Fonts"

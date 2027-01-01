@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { fontFor, type SlotView } from "./api";
+import { fontFor, reachesCredit, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 import { useFontsLoaded } from "./useFontsLoaded";
 import VerseText from "./VerseText";
@@ -50,9 +50,12 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
     let size = (share / 100) * width;
     const apply = () => els.forEach((el) => (el.style.fontSize = `${size}px`));
     apply();
+    const credit = screen.querySelector<HTMLElement>(".stage-credit");
     for (
       let i = 0;
-      i < 60 && els.some((el) => el.scrollHeight > height * 0.86 || el.scrollWidth > width * 0.96);
+      i < 60 &&
+      (els.some((el) => el.scrollHeight > height * 0.86 || el.scrollWidth > width * 0.96) ||
+        (els.length > 0 && reachesCredit(els[0], credit)));
       i++
     ) {
       size *= 0.94;
@@ -133,6 +136,19 @@ export default function StagePreview({ view, aspect }: { view: SlotView; aspect:
             >
               {lyrics ? [c.title, c.label].filter(Boolean).join(" · ") : c.label}
             </div>
+          </div>
+        )}
+        {!hidden && c.credit && (
+          <div
+            className="stage-credit"
+            style={{
+              fontFamily: fontFor(style.fontFamily, c),
+              color: style.textColor,
+              textAlign: left ? "left" : "center",
+              textShadow: (style.textShadow ?? true) ? "0 0.1cqw 0.7cqw rgba(0,0,0,0.85)" : "none",
+            }}
+          >
+            {c.credit}
           </div>
         )}
       </div>

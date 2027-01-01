@@ -318,6 +318,8 @@ pub fn run() {
             commands::set_online_listening,
             commands::save_online_key,
             commands::remove_online_key,
+            commands::get_church_licence,
+            commands::set_church_licence,
             commands::get_voice_auto_target,
             commands::set_voice_auto_target,
             commands::run_voice_diagnostics,

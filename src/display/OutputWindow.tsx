@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
-import { displayApi, fontFor, onDisplayUpdate, partForKey, type Part, type SlotContent, type SlotView } from "./api";
+import { displayApi, fontFor, reachesCredit, onDisplayUpdate, partForKey, type Part, type SlotContent, type SlotView } from "./api";
 import SpeakerView from "./SpeakerView";
 import { useFontsLoaded } from "./useFontsLoaded";
 import VerseText from "./VerseText";
@@ -45,6 +45,7 @@ export default function OutputWindow({ slot }: { slot: number }) {
   const scriptureRef = useRef<HTMLDivElement>(null);
   const lyricsRef = useRef<HTMLDivElement>(null);
   const pairRef = useRef<HTMLDivElement>(null);
+  const creditRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let un: (() => void) | undefined;
@@ -156,11 +157,12 @@ export default function OutputWindow({ slot }: { slot: number }) {
       let guard = 0;
       while (
         guard < 60 &&
-        els.some(
+        (els.some(
           (el) =>
             el.scrollHeight > window.innerHeight * 0.86 ||
             el.scrollWidth > window.innerWidth * 0.96,
-        )
+        ) ||
+          reachesCredit(els[0], creditRef.current))
       ) {
         size *= 0.94;
         for (const el of els) el.style.fontSize = `${size}px`;
@@ -363,6 +365,16 @@ export default function OutputWindow({ slot }: { slot: number }) {
             {view.title}
             {view.label ? ` · ${view.label}` : ""}
           </div>
+        </div>
+      )}
+
+      {!blank && view.credit && (
+        <div
+          ref={creditRef}
+          className="output-credit"
+          style={{ fontFamily: font, color: textColor, textAlign: alignLeft ? "left" : "center", textShadow: shadowCss }}
+        >
+          {view.credit}
         </div>
       )}
 

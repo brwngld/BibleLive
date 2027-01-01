@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import Icon from "../Icon";
 import * as api from "./api";
-import { hymnalsOf, isChorus, LANGUAGES, orderOf, writerOf } from "./songs";
+import { ccliOf, copyrightOf, hymnalsOf, isChorus, LANGUAGES, orderOf, writerOf } from "./songs";
 import { LICENSE_OPTIONS, type ContentItem, type Hymnal, type ItemType } from "./types";
 
 interface Part {
@@ -44,6 +44,8 @@ export default function SongEditor({
   const [title, setTitle] = useState(edit?.title ?? "");
   const [itemType, setItemType] = useState<ItemType>(edit?.itemType ?? "song");
   const [writer, setWriter] = useState(edit ? writerOf(edit) : "");
+  const [copyright, setCopyright] = useState(edit ? copyrightOf(edit) : "");
+  const [ccli, setCcli] = useState(edit ? ccliOf(edit) : "");
   const [language, setLanguage] = useState(edit?.language ?? "en");
   const [license, setLicense] = useState(edit?.license ?? "unknown");
   const [hymnals, setHymnals] = useState<Hymnal[]>(edit ? hymnalsOf(edit) : []);
@@ -94,6 +96,12 @@ export default function SongEditor({
       const sung = (song.order ?? pasted.map((_, i) => i)).map((i) => pasted[i].id);
       setOrder(order.flatMap((o) => (o === id ? sung : [o])));
       setStep(null);
+      // Fill in what is still empty; never replace what someone typed.
+      const { credits } = song;
+      setWriter((w) => w || credits.author);
+      setCopyright((c) => c || credits.copyright);
+      setCcli((c) => c || credits.ccli);
+      if (credits.copyright) setLicense((l) => (l === "unknown" ? "copyrighted" : l));
     } catch (e) {
       setError(String(e));
     }
@@ -115,7 +123,14 @@ export default function SongEditor({
     setError(null);
     try {
       const slug = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join("-");
-      const { authors: _old, author: _author, hymnals: _hymnals, ...metadata } = edit?.metadata ?? {};
+      const {
+        authors: _old,
+        author: _author,
+        copyright: _copyright,
+        ccli: _ccli,
+        hymnals: _hymnals,
+        ...metadata
+      } = edit?.metadata ?? {};
       const { order: _order, ...body } = edit?.body ?? {};
       const places = hymnals
         .map((h) => ({ book: h.book.trim(), number: h.number.trim() }))
@@ -135,6 +150,8 @@ export default function SongEditor({
         metadata: {
           ...metadata,
           ...(writer.trim() && { author: writer.trim() }),
+          ...(copyright.trim() && { copyright: copyright.trim() }),
+          ...(ccli.trim() && { ccli: ccli.trim() }),
           ...(places.length && { hymnals: places }),
         },
         body: {
@@ -347,6 +364,25 @@ export default function SongEditor({
             </select>
           </label>
         </div>
+        {license !== "public-domain" && license !== "cc0" && (
+          <>
+            <div className="song-rights">
+              <label>
+                Copyright
+                <input
+                  value={copyright}
+                  placeholder="2012 Name of the owner"
+                  onChange={(e) => setCopyright(e.currentTarget.value)}
+                />
+              </label>
+              <label>
+                CCLI song number
+                <input value={ccli} inputMode="numeric" onChange={(e) => setCcli(e.currentTarget.value)} />
+              </label>
+            </div>
+            <p className="hint">Shown in small letters under the words, with the writer.</p>
+          </>
+        )}
         <datalist id="hymn-books">
           {books.map((b) => (
             <option key={b} value={b} />

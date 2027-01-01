@@ -59,6 +59,7 @@
 .song-order button[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--amber); }
 .song-add { display: flex; flex-wrap: wrap; gap: 6px; }
 .page .song-add button { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.song-rights { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 14px 10px; }
 .page .song-place { align-items: center; }
 .page .song-place > input + input { flex: 0 0 110px; }
 /* Save stays in reach however long the song is. */

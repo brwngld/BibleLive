@@ -58,8 +58,17 @@ export async function findSongs(query: string, limit = 5): Promise<SearchHit[]> 
   return invoke<SearchHit[]>("find_songs", { query, limit });
 }
 
-/** Pasted words, divided into the parts of a song and their order. */
-export async function splitSongText(text: string): Promise<{ sections: Section[]; order?: number[] }> {
+export interface Credits {
+  author: string;
+  copyright: string;
+  ccli: string;
+}
+
+/** Pasted words, divided into the parts of a song and their order, with the
+ *  writer and copyright details found among them. */
+export async function splitSongText(
+  text: string,
+): Promise<{ sections: Section[]; order?: number[]; credits: Credits }> {
   return invoke("split_song_text", { text });
 }
 

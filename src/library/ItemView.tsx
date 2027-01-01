@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import DeleteButton from "../DeleteButton";
-import { hymnalsOf, isSong, orderOf, place, writerOf } from "./songs";
+import { ccliOf, copyrightOf, hymnalsOf, isSong, orderOf, place, writerOf } from "./songs";
 import { ITEM_TYPE_LABELS, LICENSE_OPTIONS, type ContentItem, type ItemType } from "./types";
 
 /** A hymn, song, slide set, book or document, with its details and actions. */
@@ -23,7 +23,15 @@ export default function ItemView({
   const sections = item.body.sections ?? [];
   const order = orderOf(item);
   const arranged = order.length !== sections.length || order.some((n, i) => n !== i);
-  const about = isSong(item) ? [writerOf(item), ...hymnalsOf(item).map(place)].filter(Boolean) : [];
+  const [copyright, ccli] = [copyrightOf(item), ccliOf(item)];
+  const about = isSong(item)
+    ? [
+        writerOf(item),
+        copyright && `© ${copyright.replace(/^©\s*/, "")}`,
+        ccli && `CCLI Song ${ccli}`,
+        ...hymnalsOf(item).map(place),
+      ].filter(Boolean)
+    : [];
   const license =
     item.license === "unknown"
       ? "unknown licence"
@@ -121,6 +129,12 @@ export default function ItemView({
           </form>
         )}
 
+        {isSong(item) && item.license === "copyrighted" && !copyright && (
+          <p className="hint song-sung">
+            The owner of this song is not filled in. Add it under Edit song, so it is shown with the
+            words.
+          </p>
+        )}
         {arranged && (
           <p className="hint song-sung">
             Sung in this order: {order.map((n) => sections[n].label).join(", ")}

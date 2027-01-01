@@ -19,6 +19,8 @@ export type SlotContent = {
   /** Verse number of each line, when several verses are shown together. */
   verses?: string[];
   page: string | null;
+  /** Writer, owner and licence, under a song that is not free to use. */
+  credit?: string;
   imagePath: string | null;
   videoPath: string | null;
   blank: boolean;
@@ -167,10 +169,19 @@ const firstFont = (family: string) => family.split(",")[0].replace(/['"]/g, "").
 /** The chosen font, unless the text has letters it would borrow from another
  *  font, which look too small beside the rest. */
 export function fontFor(chosen: string, c: SlotContent): string {
-  const text = [c.label, ...c.lines, ...(c.pair?.lines ?? [])].join(" ");
+  const text = [c.label, c.credit ?? "", ...c.lines, ...(c.pair?.lines ?? [])].join(" ");
   if (!LOCAL_LETTERS.test(text)) return chosen;
   const name = firstFont(chosen);
   return FONT_OPTIONS.find((f) => firstFont(f.value) === name)?.local ?? chosen;
+}
+
+/** Whether the title under a song's words runs into the copyright line at the
+ *  bottom of the screen. Measured without transforms, so not mid-animation. */
+export function reachesCredit(words: HTMLElement, credit: HTMLElement | null) {
+  const title = words.nextElementSibling as HTMLElement | null;
+  const block = words.parentElement;
+  if (!credit || !title || !block) return false;
+  return block.offsetTop + title.offsetTop + title.offsetHeight > credit.offsetTop;
 }
 
 export interface Part {

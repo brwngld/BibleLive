@@ -4,6 +4,7 @@
 //! `private` when the license is copyrighted, per the licensing decision
 //! in docs/DECISIONS.md.
 
+use super::credits::{take_credits, Credits};
 use super::model::{ContentItem, ItemType, Section};
 use super::ContentError;
 use std::io::Read;
@@ -29,15 +30,16 @@ pub fn import_text(
     language: &str,
     license: &str,
 ) -> Result<ContentItem, ContentError> {
-    let body = if matches!(item_type, ItemType::Song | ItemType::Hymn) {
-        song_body(song_from_text(text))
+    let (body, credits) = if matches!(item_type, ItemType::Song | ItemType::Hymn) {
+        let (words, credits) = take_credits(text);
+        (song_body(song_from_text(&words)), credits)
     } else {
-        serde_json::json!({ "sections": sections_from_text(text) })
+        (serde_json::json!({ "sections": sections_from_text(text) }), Credits::default())
     };
     if body["sections"].as_array().is_none_or(Vec::is_empty) {
         return Err(ContentError::Other("no content found in text".into()));
     }
-    Ok(ContentItem {
+    let mut item = ContentItem {
         id,
         item_type,
         title,
@@ -46,7 +48,9 @@ pub fn import_text(
         visibility: visibility_for_license(license).to_string(),
         metadata: serde_json::json!({ "source": "text-import" }),
         body,
-    })
+    };
+    credits.apply(&mut item);
+    Ok(item)
 }
 
 /// Import a file: dispatch on extension (.txt, .docx).
@@ -163,7 +167,9 @@ pub fn import_openlyrics(
     reader.config_mut().trim_text(true);
 
     let mut file_title = String::new();
-    let mut author = String::new();
+    let mut authors: Vec<String> = Vec::new();
+    let (mut copyright, mut ccli) = (String::new(), String::new());
+    let (mut in_copyright, mut in_ccli) = (false, false);
     let mut in_title = false;
     let mut in_author = false;
     let mut in_order = false;
@@ -178,6 +184,8 @@ pub fn import_openlyrics(
             Ok(Event::Start(e)) => match e.name().as_ref() {
                 b"title" => in_title = true,
                 b"author" => in_author = true,
+                b"copyright" => in_copyright = true,
+                b"ccliNo" => in_ccli = true,
                 b"verseOrder" => in_order = true,
                 b"verse" => {
                     if let Some(n) = verse_name.take() {
@@ -209,7 +217,14 @@ pub fn import_openlyrics(
                 if in_title {
                     file_title = text.trim().to_string();
                 } else if in_author {
-                    author = text.trim().to_string();
+                    let name = text.trim().to_string();
+                    if !authors.contains(&name) {
+                        authors.push(name);
+                    }
+                } else if in_copyright {
+                    copyright.push_str(&text);
+                } else if in_ccli {
+                    ccli.push_str(&text);
                 } else if in_order {
                     order = text.trim().to_string();
                 } else if verse_name.is_some() {
@@ -222,6 +237,8 @@ pub fn import_openlyrics(
             Ok(Event::End(e)) => match e.name().as_ref() {
                 b"title" => in_title = false,
                 b"author" => in_author = false,
+                b"copyright" => in_copyright = false,
+                b"ccliNo" => in_ccli = false,
                 b"verseOrder" => in_order = false,
                 b"lines" => {
                     let t = current_line.trim().to_string();
@@ -256,20 +273,18 @@ pub fn import_openlyrics(
         return Err(ContentError::Other("no verses found in the OpenLyrics file".into()));
     }
     let order = order_from_tags(&order, &sections);
-    let mut meta = serde_json::json!({ "source": "openlyrics" });
-    if !author.is_empty() {
-        meta["author"] = serde_json::json!(author);
-    }
-    Ok(ContentItem {
+    let mut item = ContentItem {
         id,
         item_type,
         title: if file_title.is_empty() { title } else { file_title },
         language: language.to_string(),
         license: license.to_string(),
         visibility: visibility_for_license(license).to_string(),
-        metadata: meta,
+        metadata: serde_json::json!({ "source": "openlyrics" }),
         body: song_body((sections, order)),
-    })
+    };
+    Credits::new(&authors.join(", "), &copyright, &ccli).apply(&mut item);
+    Ok(item)
 }
 
 /// OpenSong — lyrics are plain text with [Tag] section markers inside a
@@ -283,7 +298,11 @@ pub fn import_opsong(
     license: &str,
 ) -> Result<ContentItem, ContentError> {
     let file_title = xml_text_between(xml, "<title>", "</title>");
-    let author = xml_text_between(xml, "<author>", "</author>");
+    let credits = Credits::new(
+        &xml_text_between(xml, "<author>", "</author>"),
+        &xml_text_between(xml, "<copyright>", "</copyright>"),
+        &xml_text_between(xml, "<ccli>", "</ccli>"),
+    );
     let lyrics = xml_text_between(xml, "<lyrics>", "</lyrics>");
     let order = xml_text_between(xml, "<presentation>", "</presentation>");
     if lyrics.is_empty() {
@@ -339,20 +358,18 @@ pub fn import_opsong(
     }
 
     let order = order_from_tags(&order, &sections);
-    let mut meta = serde_json::json!({ "source": "opsong" });
-    if !author.is_empty() {
-        meta["author"] = serde_json::json!(author);
-    }
-    Ok(ContentItem {
+    let mut item = ContentItem {
         id,
         item_type,
         title: if file_title.is_empty() { title } else { file_title },
         language: language.to_string(),
         license: license.to_string(),
         visibility: visibility_for_license(license).to_string(),
-        metadata: meta,
+        metadata: serde_json::json!({ "source": "opsong" }),
         body: song_body((sections, order)),
-    })
+    };
+    credits.apply(&mut item);
+    Ok(item)
 }
 
 /// First occurrence of a raw element's inner text (OpenSong files are
